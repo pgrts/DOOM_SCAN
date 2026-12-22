@@ -1,0 +1,1 @@
+Applied 2 edits (2 replacements) in D:\webxr\Doom_scan\doom_core.py (+41/-22 lines).

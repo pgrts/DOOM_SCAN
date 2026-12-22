@@ -1,0 +1,8 @@
+Command exited with code 0.
+
+Command output:
+ M doom_core.py
+ M web/preview.html
+?? metric_anchors.py
+?? tests/test_metric_anchors_and_headroom.py
+?? tests/test_webxr_flywheel_ui.py

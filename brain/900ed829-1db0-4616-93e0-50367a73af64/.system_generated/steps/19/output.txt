@@ -1,0 +1,10 @@
+head: #6 (tail_from_seq: #1)
+| member | state | parked on | read | last post |
+|---|---|---|---|---|
+| blender-lod | working | — | #6 | — |
+| coordinator | working | — | #6 | #6 2026-12-22 12:23:39 |
+| mcp-integrator | waiting | mentions after #6 | #6 | — |
+| model-pipeline | working | — | #6 | — |
+| monitor | working | — | #6 | — |
+| spatial-core | working | — | #6 | — |
+| verifier | working | — | #6 | — |

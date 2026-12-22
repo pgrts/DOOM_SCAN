@@ -1,0 +1,32 @@
+Command exited with code 0.
+
+Command output:
+test_delta_merge_and_point_cloud_ingest (tests.test_doom_core.TestDoomCore25D.test_delta_merge_and_point_cloud_ingest) ... ok
+test_empty_scan_handled_gracefully (tests.test_doom_core.TestDoomCore25D.test_empty_scan_handled_gracefully) ... ok
+test_greedy_height_merge_exact_coverage_no_overlap (tests.test_doom_core.TestDoomCore25D.test_greedy_height_merge_exact_coverage_no_overlap) ... ok
+test_percentile_rejects_single_depth_outlier_spike (tests.test_doom_core.TestDoomCore25D.test_percentile_rejects_single_depth_outlier_spike) ... ok
+test_sample_apartment_produces_distinct_real_heights (tests.test_doom_core.TestDoomCore25D.test_sample_apartment_produces_distinct_real_heights) ... ok
+test_walkable_always_wins_over_stray_depth_hits (tests.test_doom_core.TestDoomCore25D.test_walkable_always_wins_over_stray_depth_hits) ... ok
+test_webxr_to_blender_coord_transform (tests.test_doom_core.TestDoomCore25D.test_webxr_to_blender_coord_transform) ... ok
+
+----------------------------------------------------------------------
+Ran 7 tests in 0.069s
+
+OK
+test_fog_of_war_clears_when_low_z_rays_arrive (tests.test_metric_anchors_and_headroom.TestHeadroomToySoldierAndCalibrationGate.test_fog_of_war_clears_when_low_z_rays_arrive) ... ok
+test_overhangs_crouch_blocked_and_toy_soldier_stations (tests.test_metric_anchors_and_headroom.TestHeadroomToySoldierAndCalibrationGate.test_overhangs_crouch_blocked_and_toy_soldier_stations) ... ok
+test_ray_consistency_moved_clusters_and_calibration_gate (tests.test_metric_anchors_and_headroom.TestHeadroomToySoldierAndCalibrationGate.test_ray_consistency_moved_clusters_and_calibration_gate) ... ok
+test_sample_apartment_headroom_analysis (tests.test_metric_anchors_and_headroom.TestHeadroomToySoldierAndCalibrationGate.test_sample_apartment_headroom_analysis) ... ok
+test_accidental_rulers_and_map_scale_fusion (tests.test_metric_anchors_and_headroom.TestMetricAnchorsCalibration.test_accidental_rulers_and_map_scale_fusion) ... ok
+test_align_scan_to_doorframe_persistent_origin (tests.test_metric_anchors_and_headroom.TestMetricAnchorsCalibration.test_align_scan_to_doorframe_persistent_origin) ... ok
+test_anchor_priors_cover_canonical_and_accidental_rulers (tests.test_metric_anchors_and_headroom.TestMetricAnchorsCalibration.test_anchor_priors_cover_canonical_and_accidental_rulers) ... ok
+test_apply_calibration_to_point_cloud_all_and_z_only (tests.test_metric_anchors_and_headroom.TestMetricAnchorsCalibration.test_apply_calibration_to_point_cloud_all_and_z_only) ... ok
+test_degenerate_and_single_anchor_fallbacks (tests.test_metric_anchors_and_headroom.TestMetricAnchorsCalibration.test_degenerate_and_single_anchor_fallbacks) ... ok
+test_detect_geometric_metric_anchors_from_sample_scan_and_cloud (tests.test_metric_anchors_and_headroom.TestMetricAnchorsCalibration.test_detect_geometric_metric_anchors_from_sample_scan_and_cloud) ... ok
+test_ransac_irls_affine_recovers_scale_shift_and_rejects_outliers (tests.test_metric_anchors_and_headroom.TestMetricAnchorsCalibration.test_ransac_irls_affine_recovers_scale_shift_and_rejects_outliers) ... ok
+test_scale_only_and_disparity_affine_modes (tests.test_metric_anchors_and_headroom.TestMetricAnchorsCalibration.test_scale_only_and_disparity_affine_modes) ... ok
+
+----------------------------------------------------------------------
+Ran 12 tests in 0.178s
+
+OK

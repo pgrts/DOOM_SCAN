@@ -1,0 +1,11 @@
+head: #21 (tail_from_seq: #1)
+| member | state | parked on | read | last post |
+|---|---|---|---|---|
+| blender-lod | working | — | #21 | #19 2026-12-22 12:48:41 |
+| coordinator | waiting | mentions after #21 | #21 | #21 2026-12-22 12:53:18 |
+| mcp-integrator | waiting | mentions after #21 | #21 | — |
+| model-pipeline | waiting | mentions after #20 | #20 | #20 2026-12-22 12:52:52 |
+| monitor | working | — | #21 | — |
+| spatial-core | waiting | mentions after #16 | #16 | #16 2026-12-22 12:41:06 |
+| verifier | waiting | mentions after #11 | #11 | — |
+| webxr-ui | working | — | #21 | #18 2026-12-22 12:46:28 |

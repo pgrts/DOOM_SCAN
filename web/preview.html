@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>DOOM_SCAN 2.5D — Heightmap Viewer &amp; Blender 5.2</title>
+  <title>DOOM_SCAN 2.5D — Toy-Soldier Digital Twin, LoD &amp; Blender 5.2</title>
   <style>
     :root {
       --bg: #080c10;
@@ -15,6 +15,7 @@
       --mid: #f07b33;
       --high: #5ce1ff;
       --station: #ff5da8;
+      --fog: #a875ff;
       --danger: #ff5d73;
       --text: #e8f1f6;
       --muted: #8ea6b8;
@@ -29,10 +30,10 @@
     }
     .layout {
       display: grid;
-      grid-template-columns: 1fr 365px;
+      grid-template-columns: 1fr 390px;
       height: 100vh;
     }
-    @media (max-width: 960px) {
+    @media (max-width: 980px) {
       .layout { grid-template-columns: 1fr; height: auto; }
       .main-pane { height: 66vh; }
     }
@@ -71,6 +72,12 @@
       border-bottom: 1px solid rgba(92, 225, 255, 0.16);
       font-size: 11px;
     }
+    .subbar-divider {
+      width: 1px;
+      height: 18px;
+      background: rgba(92, 225, 255, 0.25);
+      margin: 0 2px;
+    }
     .viewport-wrap {
       position: relative;
       flex: 1;
@@ -88,22 +95,23 @@
       position: absolute;
       bottom: 12px;
       left: 12px;
-      background: rgba(8, 12, 16, 0.88);
+      background: rgba(8, 12, 16, 0.90);
       border: 1px solid var(--border);
       border-radius: 8px;
       padding: 7px 10px;
-      font-size: 11px;
+      font-size: 10px;
       display: flex;
-      gap: 12px;
+      gap: 10px;
       flex-wrap: wrap;
       pointer-events: none;
       z-index: 5;
+      max-width: 72%;
     }
     .hover-z {
       position: absolute;
       bottom: 12px;
       right: 12px;
-      background: rgba(8, 12, 16, 0.88);
+      background: rgba(8, 12, 16, 0.90);
       border: 1px solid var(--border);
       border-radius: 8px;
       padding: 7px 10px;
@@ -112,7 +120,7 @@
       pointer-events: none;
       z-index: 5;
     }
-    .dot { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 5px; vertical-align: middle; }
+    .dot { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 4px; vertical-align: middle; }
 
     .sidebar {
       overflow-y: auto;
@@ -151,6 +159,7 @@
     .v.walk { color: var(--walk); }
     .v.high { color: var(--high); }
     .v.mid { color: var(--mid); }
+    .v.fog { color: var(--fog); }
 
     label.ctrl {
       display: flex;
@@ -162,7 +171,7 @@
     }
     label.ctrl .top { display: flex; justify-content: space-between; color: var(--text); }
     input[type="range"] { width: 100%; accent-color: var(--high); }
-    select, input[type="text"] {
+    select, input[type="text"], input[type="number"] {
       background: #0c1218;
       color: var(--text);
       border: 1px solid var(--border);
@@ -186,10 +195,12 @@
     .btn:hover { background: rgba(92, 225, 255, 0.20); }
     .btn-green { border-color: var(--walk); background: rgba(45, 255, 136, 0.16); color: var(--walk); }
     .btn-amber { border-color: var(--low); background: rgba(240, 194, 56, 0.15); color: var(--low); }
+    .btn-fog { border-color: var(--fog); background: rgba(168, 117, 255, 0.16); color: #dec9ff; }
     .btn-danger { border-color: rgba(255, 93, 115, 0.55); color: var(--danger); }
     .btn.tab-active { border-color: var(--high); background: rgba(92, 225, 255, 0.24); color: var(--high); }
     .btn.active { border-color: var(--walk); background: rgba(45, 255, 136, 0.24); color: var(--walk); }
-    .btn-full { width: 100%; padding: 9px 12px; font-size: 12px; }
+    .btn.lod-on { border-color: var(--fog); background: rgba(168, 117, 255, 0.24); color: #eadbff; }
+    .btn-full { width: 100%; padding: 8px 11px; font-size: 11px; }
 
     .mono-box {
       background: #070b0f;
@@ -200,6 +211,18 @@
       color: var(--high);
       word-break: break-all;
       margin: 5px 0;
+    }
+    .log-box {
+      font-size: 10px;
+      color: var(--muted);
+      margin-top: 6px;
+      white-space: pre-wrap;
+      max-height: 96px;
+      overflow-y: auto;
+      background: rgba(0, 0, 0, 0.25);
+      border-radius: 6px;
+      padding: 6px 7px;
+      line-height: 1.4;
     }
     #blender-log {
       font-size: 11px;
@@ -226,10 +249,15 @@
   <div class="layout">
     <div class="main-pane">
       <div class="toolbar">
-        <div class="brand">DOOM_SCAN // 2.5D HEIGHTMAP</div>
+        <div class="brand">DOOM_SCAN // TOY-SOLDIER DIGITAL TWIN</div>
         <div class="row">
           <button class="btn tab-active" id="tab-3d" type="button">3D Heightmap</button>
           <button class="btn" id="tab-2d" type="button">2D Top-Down + Carve Station</button>
+        </div>
+        <div class="row">
+          <button class="btn lod-on" id="lod-l0" type="button">L0 Walls</button>
+          <button class="btn lod-on" id="lod-l1" type="button">L1 Fog-of-War</button>
+          <button class="btn lod-on" id="lod-l2" type="button">L2 Compound Colliders</button>
         </div>
         <div class="row">
           <button class="btn btn-amber" id="btn-sample" type="button">Load 2.5D Sample</button>
@@ -237,13 +265,33 @@
         </div>
       </div>
 
-      <!-- Optional 2D post-pass station box carving bar -->
+      <!-- 2D Floorplan Tools: Inspect Z, Carve Station, 2-Pt Doorframe Origin, Accidental Ruler -->
       <div class="subbar" id="subbar-2d">
         <span style="color:var(--muted);">2D Tool:</span>
-        <button class="btn active" data-tool2d="watch" type="button">Inspect Z</button>
+        <button class="btn active" data-tool2d="watch" type="button">Inspect Z / Select</button>
         <button class="btn" data-tool2d="station" type="button">Carve Station Box</button>
-        <input id="station-label" type="text" value="couch" style="width:90px;" title="Optional label for carved box" />
+        <input id="station-label" type="text" value="couch" style="width:76px;" title="Label for carved box" />
         <button class="btn btn-danger" id="btn-clear-stations" type="button">Clear Stations</button>
+
+        <span class="subbar-divider"></span>
+        <button class="btn" data-tool2d="doorframe" type="button" title="Click Corner A then Corner B of a 0.813m doorframe">2-Pt Doorframe Origin</button>
+        <span id="doorframe-status" style="color:var(--walk);">0.813m origin ready</span>
+
+        <span class="subbar-divider"></span>
+        <span style="color:var(--muted);">Ruler:</span>
+        <select id="ruler-class" aria-label="Accidental Ruler Semantic Class">
+          <option value="interior_doorframe">interior_doorframe (0.813m)</option>
+          <option value="outlet_switch_plate">outlet_switch_plate (0.114m)</option>
+          <option value="soda_can">soda_can (0.123m)</option>
+          <option value="us_letter_paper">us_letter_paper (0.279m)</option>
+          <option value="kitchen_counter">kitchen_counter (0.914m)</option>
+        </select>
+        <select id="ruler-axis" aria-label="Accidental Ruler Axis">
+          <option value="width">width</option>
+          <option value="height">height</option>
+        </select>
+        <input id="ruler-observed" type="number" step="0.001" min="0.02" max="5.0" value="0.813" style="width:66px;" title="Observed raw meters" />
+        <button class="btn btn-green" id="btn-tag-ruler" type="button">Tag Ruler</button>
       </div>
 
       <div class="viewport-wrap">
@@ -254,7 +302,10 @@
           <span><span class="dot" style="background:#1c5c38;"></span>Walkable (0m)</span>
           <span><span class="dot" style="background:#f0c238;"></span>Low OOB (&le;0.55m)</span>
           <span><span class="dot" style="background:#f07b33;"></span>Mid OOB (0.55–1.35m)</span>
-          <span><span class="dot" style="background:#5ce1ff;"></span>Tall OOB (&gt;1.35m)</span>
+          <span><span class="dot" style="background:#5ce1ff;"></span>Tall OOB / L0 Walls</span>
+          <span><span class="dot" style="background:#a875ff;"></span>L1 Fog-of-War (UNKNOWN)</span>
+          <span><span class="dot" style="background:#38f2c2;"></span>L2 Compound / Crawlspace</span>
+          <span><span class="dot" style="background:#ff4b6e;"></span>11cm Toy-Soldier NPC</span>
         </div>
         <div class="hover-z" id="hover-z">Drag to orbit • Scroll to zoom</div>
       </div>
@@ -271,13 +322,66 @@
       </div>
 
       <div class="box">
-        <h2>2.5D Heightmap Metrics</h2>
+        <h2>2.5D Heightmap &amp; Scale Metrics</h2>
         <div class="stat-grid">
           <div class="stat"><div class="k">Depth Points</div><div class="v high" id="st-depth">0</div></div>
           <div class="stat"><div class="k">Z-Levels / Max</div><div class="v mid" id="st-z">0 / 0m</div></div>
           <div class="stat"><div class="k">Walkable Area</div><div class="v walk" id="st-area">0 m²</div></div>
           <div class="stat"><div class="k">OOB Prisms</div><div class="v high" id="st-blocks">0</div></div>
         </div>
+        <div class="row" style="margin-top:8px; justify-content: space-between; font-size: 11px;">
+          <span id="scale-readout" style="color:var(--walk);">Scale: uncalibrated</span>
+          <button class="btn btn-fog" id="btn-calib-gate" type="button">Check Calibration Gate</button>
+        </div>
+        <div id="preview-nbv-log" class="log-box">Calibration gate idle (20cm / 15° keyframe NBV scout).</div>
+      </div>
+
+      <!-- Cluster Inspector & Qwen QLoRA Flywheel Panel -->
+      <div class="box">
+        <h2>Cluster Inspector &amp; Qwen QLoRA Flywheel</h2>
+        <label class="ctrl">
+          <span class="top"><span>Selected Cluster / Station</span><strong id="cluster-status-badge">pending</strong></span>
+          <select id="sel-cluster"></select>
+        </label>
+        <div id="cluster-meta" style="font-size:10px; color:var(--muted); margin-bottom:7px;">
+          Select a station/cluster (or carve one in 2D) to inspect collider &amp; teach flywheel.
+        </div>
+
+        <label class="ctrl">
+          <span class="top"><span>Compound Collider Archetype (L2)</span></span>
+          <div class="row">
+            <select id="sel-archetype" style="flex:1;">
+              <option value="wall_plane">wall_plane (thin structural wall)</option>
+              <option value="box_solid">box_solid (solid AABB)</option>
+              <option value="slab_with_legs">slab_with_legs (table/chair + 4 legs)</option>
+              <option value="under_clearance_cut">under_clearance_cut (14cm crawlspace)</option>
+            </select>
+            <button class="btn" id="btn-apply-archetype" type="button">Apply</button>
+          </div>
+        </label>
+
+        <div class="row" style="margin-top:6px;">
+          <button class="btn btn-green" id="btn-fw-approve" type="button" style="flex:1;">Approve</button>
+          <button class="btn btn-fog" id="btn-fw-rescan" type="button" style="flex:1;">Rescan Under (NBV)</button>
+          <button class="btn btn-amber" id="btn-fw-detail" type="button" style="flex:1;">Detail It (Visual)</button>
+        </div>
+        <div id="flywheel-log" class="log-box">Flywheel ready: Approve / Rescan Under / Detail It logs to /api/flywheel/feedback.</div>
+      </div>
+
+      <!-- 11cm Toy-Soldier AR NPC Sandbox & Privacy-Safe Async Multiplayer Export -->
+      <div class="box">
+        <h2>11cm Toy-Soldier Sandbox &amp; Async Multiplayer</h2>
+        <div class="row" style="margin-bottom:6px;">
+          <button class="btn btn-green" id="btn-toy-soldier" type="button" style="flex:1;">Drop 11cm Toy-Soldier NPC: OFF</button>
+          <button class="btn" id="btn-toy-reroll" type="button">Reroll Path</button>
+        </div>
+        <div id="toy-status" style="font-size:10px; color:var(--muted); margin-bottom:8px; line-height:1.45;">
+          0.11m capsule sandbox idle. Toggle ON to test wall-bounce trajectories, open under-chair / 14cm under-couch traversal, and Fog-of-War UNKNOWN blocking.
+        </div>
+        <button class="btn btn-full" id="btn-export-twin" type="button">
+          Export Async Multiplayer Twin (No Camera Frames)
+        </button>
+        <div id="twin-export-log" class="log-box">Privacy-safe twin JSON: simplified colliders + Fog-of-War only (zero camera frames).</div>
       </div>
 
       <div class="box">
@@ -346,6 +450,19 @@
     import * as THREE from 'three';
     import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 
+    const TOY_SOLDIER_HEIGHT_M = 0.11;
+    const TOY_SOLDIER_RADIUS_M = 0.032;
+    const UNDER_CLEARANCE_CUT_M = 0.14;
+    const DOORFRAME_EXPECTED_WIDTH_M = 0.813;
+
+    const RULER_PRIORS = {
+      outlet_switch_plate: { axis: 'height', expected_m: 0.114 },
+      interior_doorframe: { axis: 'width', expected_m: 0.813 },
+      soda_can: { axis: 'height', expected_m: 0.123 },
+      us_letter_paper: { axis: 'height', expected_m: 0.279 },
+      kitchen_counter: { axis: 'height', expected_m: 0.914 }
+    };
+
     const view3dEl = document.getElementById('view3d');
     const canvas2d = document.getElementById('view2d');
     const ctx2d = canvas2d.getContext('2d');
@@ -359,6 +476,32 @@
     let viewTf = { cx: 2, cy: 2, scale: 80 };
     let dragStart = null;
     let dragCurr = null;
+
+    // Staged LoD visibility toggles
+    const lodState = { l0: true, l1: true, l2: true };
+
+    // Local cluster/flywheel overrides & Doorframe origin state
+    const clusterOverrides = new Map(); // id -> { archetype, status, detailQueued, rescanUnder }
+    let selectedClusterId = '';
+    let doorframeOrigin = null; // { corner_a, corner_b, expected_width_m, scale_factor }
+    let doorframePickA = null;
+    let metricScaleFactor = 1.0;
+    let metricScaleConfidence = 0.0;
+
+    // 11cm Toy-Soldier Sandbox state
+    const toyNpc = {
+      active: false,
+      x: 0,
+      y: 0,
+      vx: 0.42,
+      vy: 0.29,
+      bounces: 0,
+      underTraversals: 0,
+      fogBlocks: 0,
+      status: 'Idle',
+      trail: [],
+      lastStepMs: 0
+    };
 
     const inputs = {
       cell: document.getElementById('p-cell'),
@@ -393,6 +536,20 @@
     });
     updateLabels();
 
+    // LoD Toggle Buttons
+    function wireLodBtn(id, key) {
+      const btn = document.getElementById(id);
+      btn.addEventListener('click', () => {
+        lodState[key] = !lodState[key];
+        btn.classList.toggle('lod-on', lodState[key]);
+        rebuildThree(true);
+        draw2d();
+      });
+    }
+    wireLodBtn('lod-l0', 'l0');
+    wireLodBtn('lod-l1', 'l1');
+    wireLodBtn('lod-l2', 'l2');
+
     // Tabs
     const tab3d = document.getElementById('tab-3d');
     const tab2d = document.getElementById('tab-2d');
@@ -408,7 +565,7 @@
         resizeThree();
         rebuildThree(true);
       } else {
-        hoverZEl.textContent = 'Hover any block to inspect exact Z height';
+        hoverZEl.textContent = 'Hover any block to inspect Z • Click cluster to select';
         resize2d();
       }
     }
@@ -418,12 +575,295 @@
     document.querySelectorAll('[data-tool2d]').forEach((b) => {
       b.addEventListener('click', () => {
         tool2d = b.dataset.tool2d;
+        doorframePickA = null;
         document.querySelectorAll('[data-tool2d]').forEach((x) => x.classList.remove('active'));
         b.classList.add('active');
+        if (tool2d === 'doorframe') {
+          document.getElementById('doorframe-status').textContent = 'Click Doorframe Corner A on 2D floorplan';
+        }
       });
     });
 
-    // ===================== 3D HEIGHTMAP VIEWER =====================
+    // ===================== COMPOUND COLLIDERS & FOG-OF-WAR DERIVATION =====================
+    function inferDefaultArchetype(item) {
+      if (item.archetype) return item.archetype;
+      const lbl = String(item.label || item.semantic_class || item.id || '').toLowerCase();
+      if (/wall|door|partition/.test(lbl)) return 'wall_plane';
+      if (/table|chair|desk|stool|dining/.test(lbl)) return 'slab_with_legs';
+      if (/couch|sofa|bed|bench|ottoman/.test(lbl)) return 'under_clearance_cut';
+      return 'box_solid';
+    }
+
+    function getCompoundColliders() {
+      const result = [];
+      const backendColliders = latestPreview?.compound_colliders || latestPreview?.clusters || [];
+      const sourceItems = backendColliders.length ? backendColliders : (latestPreview?.stations || []);
+
+      for (let i = 0; i < sourceItems.length; i++) {
+        const s = sourceItems[i];
+        const id = String(s.cluster_id || s.id || `cluster_${i + 1}`);
+        const ov = clusterOverrides.get(id) || {};
+        const archetype = ov.archetype || inferDefaultArchetype(s);
+        const sx = Number(s.size_x ?? s.size?.[0] ?? 0.9);
+        const sy = Number(s.size_y ?? s.size?.[1] ?? 0.7);
+        const zMin = Number(s.z_min ?? 0.0);
+        const zMax = Number(s.z_max ?? s.size?.[2] ?? 0.85);
+        const seatHeight = Number(s.seat_height_m ?? (zMax > 0.68 ? Math.max(0.45, zMax - 0.08) : Math.max(0.32, zMax * 0.62)));
+        const clearanceM = Number(s.clearance_m ?? UNDER_CLEARANCE_CUT_M);
+        const legRadius = Number(s.leg_radius_m ?? 0.035);
+        result.push({
+          id,
+          label: String(s.label || id),
+          x: Number(s.x ?? s.center?.[0] ?? 0),
+          y: Number(s.y ?? (s.center ? -s.center[1] : 0)),
+          size_x: Math.max(0.15, sx),
+          size_y: Math.max(0.15, sy),
+          z_min: zMin,
+          z_max: Math.max(0.18, zMax),
+          yaw_rad: Number(s.yaw_rad ?? 0),
+          archetype,
+          seat_height_m: seatHeight,
+          clearance_m: clearanceM,
+          leg_radius_m: legRadius,
+          status: ov.status || s.flywheel_status || 'pending',
+          rescan_under: Boolean(ov.rescanUnder || s.rescan_under_nbv),
+          detail_queued: Boolean(ov.detailQueued || s.detail_visual)
+        });
+      }
+      return result;
+    }
+
+    function getFogOfWarCells(colliders) {
+      if (Array.isArray(latestPreview?.fog_of_war_cells) && latestPreview.fog_of_war_cells.length > 0) {
+        return latestPreview.fog_of_war_cells.map((c) => ({
+          min_x: Number(c.min_x ?? (c.x - (c.size || 0.25) * 0.5)),
+          max_x: Number(c.max_x ?? (c.x + (c.size || 0.25) * 0.5)),
+          min_y: Number(c.min_y ?? (c.y - (c.size || 0.25) * 0.5)),
+          max_y: Number(c.max_y ?? (c.y + (c.size || 0.25) * 0.5)),
+          reason: c.reason || 'UNKNOWN'
+        }));
+      }
+
+      // Client-side preview synthesis: any cluster marked Rescan Under (NBV) or unapproved
+      // under-clearance furniture casts a visible Fog-of-War UNKNOWN zone until scanned/approved.
+      const cells = [];
+      for (const c of colliders) {
+        if (c.rescan_under || (c.status !== 'approved' && c.archetype === 'under_clearance_cut')) {
+          const hw = c.size_x * 0.42;
+          const hd = c.size_y * 0.42;
+          cells.push({
+            min_x: +(c.x - hw).toFixed(3),
+            max_x: +(c.x + hw).toFixed(3),
+            min_y: +(c.y - hd).toFixed(3),
+            max_y: +(c.y + hd).toFixed(3),
+            reason: c.rescan_under ? `UNKNOWN (Rescan Under ${c.label})` : `UNKNOWN under ${c.label}`
+          });
+        }
+      }
+      // If room has walkable bounds but zero fog cells yet, show a subtle perimeter occluded pocket
+      if (cells.length === 0 && latestPreview?.stats?.bounds_m) {
+        const b = latestPreview.stats.bounds_m;
+        const fx = b.min_x + Math.min(0.8, (b.max_x - b.min_x) * 0.22);
+        const fy = b.min_y + Math.min(0.8, (b.max_y - b.min_y) * 0.22);
+        cells.push({
+          min_x: +(fx - 0.28).toFixed(3),
+          max_x: +(fx + 0.28).toFixed(3),
+          min_y: +(fy - 0.28).toFixed(3),
+          max_y: +(fy + 0.28).toFixed(3),
+          reason: 'UNKNOWN (Fog-of-War occluded pocket)'
+        });
+      }
+      return cells;
+    }
+
+    // ===================== CLUSTER INSPECTOR & FLYWHEEL PANEL =====================
+    const selCluster = document.getElementById('sel-cluster');
+    const selArchetype = document.getElementById('sel-archetype');
+    const clusterMetaEl = document.getElementById('cluster-meta');
+    const clusterStatusBadge = document.getElementById('cluster-status-badge');
+    const flywheelLog = document.getElementById('flywheel-log');
+
+    function syncClusterInspector() {
+      const colliders = getCompoundColliders();
+      const prevVal = selectedClusterId || selCluster.value;
+      selCluster.innerHTML = '';
+
+      if (colliders.length === 0) {
+        const opt = document.createElement('option');
+        opt.value = 'cluster_01';
+        opt.textContent = 'cluster_01 (no stations carved yet)';
+        selCluster.appendChild(opt);
+        selectedClusterId = 'cluster_01';
+        clusterMetaEl.textContent = 'Load 2.5D Sample or Carve a Station Box on 2D tab to inspect live compound colliders.';
+        clusterStatusBadge.textContent = 'idle';
+        return;
+      }
+
+      for (const c of colliders) {
+        const opt = document.createElement('option');
+        opt.value = c.id;
+        opt.textContent = `${c.id} (${c.label}) — ${c.archetype}`;
+        selCluster.appendChild(opt);
+      }
+
+      const found = colliders.find((c) => c.id === prevVal) || colliders[0];
+      selectedClusterId = found.id;
+      selCluster.value = found.id;
+      selArchetype.value = found.archetype;
+      clusterStatusBadge.textContent = found.status;
+      const clearanceTxt = found.archetype === 'slab_with_legs'
+        ? `open under-space ${(found.seat_height_m * 100).toFixed(0)}cm`
+        : found.archetype === 'under_clearance_cut'
+          ? `carved ${(found.clearance_m * 100).toFixed(0)}cm crawlspace`
+          : 'solid to floor';
+      clusterMetaEl.textContent = `Size: ${found.size_x.toFixed(2)}m × ${found.size_y.toFixed(2)}m × ${found.z_max.toFixed(2)}m | ${clearanceTxt}${found.detail_queued ? ' | L3 Visual Queued' : ''}`;
+    }
+
+    selCluster.addEventListener('change', () => {
+      selectedClusterId = selCluster.value;
+      syncClusterInspector();
+      draw2d();
+    });
+
+    async function applyCompoundArchetype(clusterId, archetype) {
+      const prev = clusterOverrides.get(clusterId) || {};
+      clusterOverrides.set(clusterId, { ...prev, archetype, status: prev.status || 'edited' });
+
+      let note = '';
+      try {
+        const res = await fetch('/api/compound-collider', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ cluster_id: clusterId, archetype })
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        note = `Collider updated: ${clusterId} -> ${archetype} (${data.ok !== false ? 'server OK' : 'synced'})`;
+      } catch {
+        note = `Collider preview updated locally: ${clusterId} -> ${archetype} (server offline fallback)`;
+      }
+      flywheelLog.textContent = note;
+      syncClusterInspector();
+      rebuildThree(true);
+      draw2d();
+    }
+
+    async function submitFlywheelFeedback(userFeedback, action) {
+      const clusterId = selectedClusterId || selCluster.value || 'cluster_01';
+      const archetype = selArchetype.value;
+      const prev = clusterOverrides.get(clusterId) || {};
+      const next = {
+        ...prev,
+        archetype,
+        status: action === 'approve' ? 'approved' : action,
+        rescanUnder: action === 'rescan_under_nbv',
+        detailQueued: action === 'detail_visual' ? true : Boolean(prev.detailQueued)
+      };
+      clusterOverrides.set(clusterId, next);
+
+      try {
+        const res = await fetch('/api/flywheel/feedback', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            cluster_id: clusterId,
+            user_feedback: userFeedback,
+            override_archetype: archetype,
+            action
+          })
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        flywheelLog.textContent = `[FLYWHEEL OK] ${clusterId}: ${action} (${userFeedback}, archetype=${archetype})`;
+      } catch {
+        flywheelLog.textContent = `[FLYWHEEL LOCAL] ${clusterId}: ${action} (${userFeedback}, archetype=${archetype})`;
+      }
+
+      syncClusterInspector();
+      rebuildThree(true);
+      draw2d();
+    }
+
+    document.getElementById('btn-apply-archetype').addEventListener('click', async () => {
+      const clusterId = selectedClusterId || selCluster.value || 'cluster_01';
+      await applyCompoundArchetype(clusterId, selArchetype.value);
+      await submitFlywheelFeedback('edited', 'approve');
+    });
+    document.getElementById('btn-fw-approve').addEventListener('click', () => submitFlywheelFeedback('approved', 'approve'));
+    document.getElementById('btn-fw-rescan').addEventListener('click', () => submitFlywheelFeedback('edited', 'rescan_under_nbv'));
+    document.getElementById('btn-fw-detail').addEventListener('click', () => submitFlywheelFeedback('edited', 'detail_visual'));
+
+    // ===================== ACCIDENTAL RULER QUICK-TAG =====================
+    const rulerClassEl = document.getElementById('ruler-class');
+    const rulerAxisEl = document.getElementById('ruler-axis');
+    const rulerObsEl = document.getElementById('ruler-observed');
+
+    rulerClassEl.addEventListener('change', () => {
+      const prior = RULER_PRIORS[rulerClassEl.value];
+      if (prior) {
+        rulerAxisEl.value = prior.axis;
+        rulerObsEl.value = prior.expected_m.toFixed(3);
+      }
+    });
+
+    document.getElementById('btn-tag-ruler').addEventListener('click', async () => {
+      const semanticClass = rulerClassEl.value;
+      const axis = rulerAxisEl.value;
+      const observedRaw = parseFloat(rulerObsEl.value) || RULER_PRIORS[semanticClass]?.expected_m || 0.813;
+      const clusterId = selectedClusterId || 'ruler_tag_01';
+      const prior = RULER_PRIORS[semanticClass]?.expected_m || observedRaw;
+
+      try {
+        const res = await fetch('/api/accidental-ruler', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            cluster_id: clusterId,
+            semantic_class: semanticClass,
+            axis,
+            observed_raw: observedRaw
+          })
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        metricScaleFactor = Number(data.scale_factor ?? (prior / observedRaw));
+        metricScaleConfidence = Number(data.scale_confidence ?? 0.92);
+        document.getElementById('scale-readout').textContent = `Scale: ${metricScaleFactor.toFixed(3)}x (${Math.round(metricScaleConfidence * 100)}%)`;
+        flywheelLog.textContent = `[RULER OK] ${semanticClass} (${axis}=${observedRaw.toFixed(3)}m) -> scale ${metricScaleFactor.toFixed(3)}x`;
+      } catch {
+        metricScaleFactor = prior / Math.max(0.01, observedRaw);
+        metricScaleConfidence = Math.min(0.95, Math.max(metricScaleConfidence, 0.86));
+        document.getElementById('scale-readout').textContent = `Scale: ${metricScaleFactor.toFixed(3)}x (${Math.round(metricScaleConfidence * 100)}% local)`;
+        flywheelLog.textContent = `[RULER LOCAL] ${semanticClass} (${axis}=${observedRaw.toFixed(3)}m) -> scale ${metricScaleFactor.toFixed(3)}x`;
+      }
+    });
+
+    // ===================== CALIBRATION GATE CHECK =====================
+    document.getElementById('btn-calib-gate').addEventListener('click', async () => {
+      const logEl = document.getElementById('preview-nbv-log');
+      const prevPose = { x: 0.0, y: 0.0, yaw_deg: 0.0 };
+      const currPose = { x: 0.25, y: 0.05, yaw_deg: 18.0 };
+      try {
+        const res = await fetch('/api/calibration-gate', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ prev_pose: prevPose, curr_pose: currPose })
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        const prompts = Array.isArray(data.nbv_prompts) ? data.nbv_prompts : [];
+        const conf = data.scale_confidence ?? data.scale_status?.confidence ?? metricScaleConfidence;
+        metricScaleConfidence = Number(conf || 0);
+        document.getElementById('scale-readout').textContent = `Scale: ${metricScaleFactor.toFixed(3)}x (${Math.round(metricScaleConfidence * 100)}%)`;
+        logEl.textContent = `Gate triggered=${Boolean(data.triggered)} | ray_err=${data.ray_error_m ?? 0}m\n` +
+          (prompts.length ? prompts.join('\n') : 'No Fog-of-War NBV alerts.');
+      } catch {
+        const fogCount = getFogOfWarCells(getCompoundColliders()).length;
+        logEl.textContent = `Gate local fallback (20cm/15°): ${fogCount} Fog-of-War UNKNOWN cell(s).\n` +
+          'NBV: Tilt down under furniture to clear 11cm toy-soldier crawlspaces.';
+      }
+    });
+
+    // ===================== 3D HEIGHTMAP + STAGED LoD VIEWER =====================
     const scene3 = new THREE.Scene();
     scene3.background = new THREE.Color(0x060a0e);
     const cam3 = new THREE.PerspectiveCamera(58, 1, 0.05, 80);
@@ -441,7 +881,24 @@
     scene3.add(dirLight);
 
     const worldGroup = new THREE.Group();
-    scene3.add(worldGroup);
+    const npcGroup = new THREE.Group();
+    scene3.add(worldGroup, npcGroup);
+
+    // 11cm Tall Toy-Soldier Capsule Mesh (height = 0.11m, radius = 0.032m)
+    const npcCapsuleGeo = new THREE.CapsuleGeometry(TOY_SOLDIER_RADIUS_M, TOY_SOLDIER_HEIGHT_M - 2 * TOY_SOLDIER_RADIUS_M, 6, 12);
+    const npcCapsuleMat = new THREE.MeshStandardMaterial({ color: 0xff4b6e, emissive: 0x551020, roughness: 0.35 });
+    const npcMesh = new THREE.Mesh(npcCapsuleGeo, npcCapsuleMat);
+    npcMesh.visible = false;
+    npcGroup.add(npcMesh);
+
+    const npcTrailMax = 120;
+    const npcTrailPositions = new Float32Array(npcTrailMax * 3);
+    const npcTrailGeo = new THREE.BufferGeometry();
+    npcTrailGeo.setAttribute('position', new THREE.BufferAttribute(npcTrailPositions, 3));
+    npcTrailGeo.setDrawRange(0, 0);
+    const npcTrailLine = new THREE.Line(npcTrailGeo, new THREE.LineBasicMaterial({ color: 0xff7090 }));
+    npcTrailLine.frustumCulled = false;
+    npcGroup.add(npcTrailLine);
 
     function resizeThree() {
       const r = view3dEl.getBoundingClientRect();
@@ -460,16 +917,100 @@
       return 0x2e9ed6;
     }
 
+    function addCompoundCollider3D(c, selected) {
+      const grp = new THREE.Group();
+      grp.position.set(c.x, 0, -c.y);
+      grp.rotation.y = c.yaw_rad || 0;
+
+      const accentColor = selected ? 0x2dff88 : 0x38f2c2;
+      const bodyMat = new THREE.MeshStandardMaterial({
+        color: accentColor,
+        roughness: 0.4,
+        transparent: true,
+        opacity: 0.42
+      });
+      const legMat = new THREE.MeshStandardMaterial({ color: 0xf0c238, roughness: 0.45 });
+      const crawlMat = new THREE.LineBasicMaterial({ color: 0x2dff88 });
+
+      if (c.archetype === 'slab_with_legs') {
+        const seatY = Math.min(c.z_max - 0.06, Math.max(0.24, c.seat_height_m));
+        const slabH = Math.max(0.06, c.z_max - seatY);
+        // Tabletop / seat slab suspended above floor -> visible open under-space!
+        const slab = new THREE.Mesh(new THREE.BoxGeometry(c.size_x, slabH, c.size_y), bodyMat);
+        slab.position.set(0, seatY + slabH * 0.5, 0);
+        grp.add(slab);
+
+        const slabWire = new THREE.LineSegments(
+          new THREE.EdgesGeometry(new THREE.BoxGeometry(c.size_x, slabH, c.size_y)),
+          new THREE.LineBasicMaterial({ color: accentColor })
+        );
+        slabWire.position.copy(slab.position);
+        grp.add(slabWire);
+
+        // 4 corner legs touching z=0
+        const r = Math.min(0.06, Math.max(0.02, c.leg_radius_m));
+        const ox = Math.max(0.04, c.size_x * 0.5 - r * 1.4);
+        const oz = Math.max(0.04, c.size_y * 0.5 - r * 1.4);
+        const legGeo = new THREE.CylinderGeometry(r, r, seatY, 8);
+        for (const [lx, lz] of [[-ox, -oz], [ox, -oz], [-ox, oz], [ox, oz]]) {
+          const leg = new THREE.Mesh(legGeo, legMat);
+          leg.position.set(lx, seatY * 0.5, lz);
+          grp.add(leg);
+        }
+      } else if (c.archetype === 'under_clearance_cut') {
+        const cutH = Math.min(c.z_max - 0.08, Math.max(0.12, c.clearance_m));
+        const upperH = Math.max(0.08, c.z_max - cutH);
+        // Raised body above 14cm toy-soldier crawlspace
+        const upper = new THREE.Mesh(new THREE.BoxGeometry(c.size_x, upperH, c.size_y), bodyMat);
+        upper.position.set(0, cutH + upperH * 0.5, 0);
+        grp.add(upper);
+
+        // Glowing carved 14cm toy-soldier crawlspace outline underneath
+        const crawlWire = new THREE.LineSegments(
+          new THREE.EdgesGeometry(new THREE.BoxGeometry(c.size_x * 0.96, cutH, c.size_y * 0.96)),
+          crawlMat
+        );
+        crawlWire.position.set(0, cutH * 0.5, 0);
+        grp.add(crawlWire);
+      } else if (c.archetype === 'wall_plane') {
+        const thickness = Math.min(0.10, Math.min(c.size_x, c.size_y));
+        const isWide = c.size_x >= c.size_y;
+        const wx = isWide ? c.size_x : thickness;
+        const wz = isWide ? thickness : c.size_y;
+        const wallH = Math.max(1.8, c.z_max);
+        const wall = new THREE.Mesh(
+          new THREE.BoxGeometry(wx, wallH, wz),
+          new THREE.MeshStandardMaterial({ color: 0x5ce1ff, roughness: 0.4, transparent: true, opacity: 0.55 })
+        );
+        wall.position.set(0, wallH * 0.5, 0);
+        grp.add(wall);
+      } else {
+        // box_solid
+        const h = Math.max(0.12, c.z_max - c.z_min);
+        const box = new THREE.Mesh(new THREE.BoxGeometry(c.size_x, h, c.size_y), bodyMat);
+        box.position.set(0, c.z_min + h * 0.5, 0);
+        grp.add(box);
+        const wire = new THREE.LineSegments(
+          new THREE.EdgesGeometry(new THREE.BoxGeometry(c.size_x, h, c.size_y)),
+          new THREE.LineBasicMaterial({ color: accentColor })
+        );
+        wire.position.copy(box.position);
+        grp.add(wire);
+      }
+
+      worldGroup.add(grp);
+    }
+
     function rebuildThree(force = false) {
       if (!latestPreview) return;
-      const hash = JSON.stringify([latestPreview.stats, inputs.palette.value]);
+      const hash = JSON.stringify([latestPreview.stats, inputs.palette.value, lodState, selectedClusterId, clusterOverrides.size]);
       if (!force && hash === lastHash) return;
       const firstLoad = !lastHash;
       lastHash = hash;
 
       while (worldGroup.children.length) {
         const ch = worldGroup.children[0];
-        if (ch.geometry) ch.geometry.dispose();
+        ch.traverse?.((node) => { if (node.geometry) node.geometry.dispose(); });
         worldGroup.remove(ch);
       }
 
@@ -495,30 +1036,79 @@
         worldGroup.add(m);
       }
 
-      // 2. 2.5D OOB_HEIGHT prisms (each extruded to real measured z_max!)
-      for (const b of latestPreview.oob_blocks || []) {
-        const w = b.max_x - b.min_x;
-        const d = b.max_y - b.min_y;
-        const h = Math.max(0.05, b.z_max - b.z_min);
-        const geo = new THREE.BoxGeometry(w, h, d);
-        const mat = b.measured ? getBandMat(colorForHeight(b.z_max, true, pal)) : borderMat;
-        const m = new THREE.Mesh(geo, mat);
-        m.position.set(0.5 * (b.min_x + b.max_x), b.z_min + h * 0.5, -0.5 * (b.min_y + b.max_y));
-        worldGroup.add(m);
+      // 2. L0 Walls / 2.5D OOB_HEIGHT prisms
+      if (lodState.l0) {
+        for (const b of latestPreview.oob_blocks || []) {
+          const w = b.max_x - b.min_x;
+          const d = b.max_y - b.min_y;
+          const h = Math.max(0.05, b.z_max - b.z_min);
+          const geo = new THREE.BoxGeometry(w, h, d);
+          const mat = b.measured ? getBandMat(colorForHeight(b.z_max, true, pal)) : borderMat;
+          const m = new THREE.Mesh(geo, mat);
+          m.position.set(0.5 * (b.min_x + b.max_x), b.z_min + h * 0.5, -0.5 * (b.min_y + b.max_y));
+          worldGroup.add(m);
+        }
       }
 
-      // 3. Optional simple carved station boxes (wireframe)
-      const stEdgeMat = new THREE.LineBasicMaterial({ color: 0xff5da8 });
-      for (const st of latestPreview.stations || []) {
-        const h = Math.max(0.1, st.z_max - st.z_min);
-        const edges = new THREE.EdgesGeometry(new THREE.BoxGeometry(st.size_x, h, st.size_y));
-        const wire = new THREE.LineSegments(edges, stEdgeMat);
-        wire.position.set(st.x, st.z_min + h * 0.5, -st.y);
-        wire.rotation.y = st.yaw_rad || 0;
-        worldGroup.add(wire);
+      const colliders = getCompoundColliders();
+
+      // 3. L2 Compound Colliders (slab_with_legs, under_clearance_cut, wall_plane, box_solid)
+      if (lodState.l2) {
+        for (const c of colliders) {
+          addCompoundCollider3D(c, c.id === selectedClusterId);
+        }
+      } else {
+        // Fallback simple station wireframes when L2 off
+        const stEdgeMat = new THREE.LineBasicMaterial({ color: 0xff5da8 });
+        for (const st of latestPreview.stations || []) {
+          const h = Math.max(0.1, st.z_max - st.z_min);
+          const edges = new THREE.EdgesGeometry(new THREE.BoxGeometry(st.size_x, h, st.size_y));
+          const wire = new THREE.LineSegments(edges, stEdgeMat);
+          wire.position.set(st.x, st.z_min + h * 0.5, -st.y);
+          wire.rotation.y = st.yaw_rad || 0;
+          worldGroup.add(wire);
+        }
       }
 
-      // 4. Phone 6DoF trail
+      // 4. L1 Fog-of-War UNKNOWN shaded zones
+      if (lodState.l1) {
+        const fogCells = getFogOfWarCells(colliders);
+        const fogMat = new THREE.MeshStandardMaterial({
+          color: 0xa875ff,
+          emissive: 0x2d135c,
+          transparent: true,
+          opacity: 0.42,
+          roughness: 0.6
+        });
+        const fogEdgeMat = new THREE.LineBasicMaterial({ color: 0xd8b8ff });
+        for (const f of fogCells) {
+          const w = Math.max(0.08, f.max_x - f.min_x);
+          const d = Math.max(0.08, f.max_y - f.min_y);
+          const h = 0.20;
+          const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), fogMat);
+          mesh.position.set(0.5 * (f.min_x + f.max_x), h * 0.5, -0.5 * (f.min_y + f.max_y));
+          worldGroup.add(mesh);
+          const wire = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(w, h, d)), fogEdgeMat);
+          wire.position.copy(mesh.position);
+          worldGroup.add(wire);
+        }
+      }
+
+      // 5. Doorframe Origin marker if set
+      if (doorframeOrigin) {
+        const [ax, ay] = doorframeOrigin.corner_a;
+        const [bx, by] = doorframeOrigin.corner_b;
+        const line = new THREE.Line(
+          new THREE.BufferGeometry().setFromPoints([
+            new THREE.Vector3(ax, 0.06, -ay),
+            new THREE.Vector3(bx, 0.06, -by)
+          ]),
+          new THREE.LineBasicMaterial({ color: 0x2dff88 })
+        );
+        worldGroup.add(line);
+      }
+
+      // 6. Phone 6DoF trail
       const path = latestPreview.path_points || [];
       if (path.length > 1) {
         const pts = path.map(([x, y]) => new THREE.Vector3(x, 0.04, -y));
@@ -539,16 +1129,243 @@
       }
     }
 
-    function animate() {
+    // ===================== 11CM TOY-SOLDIER NPC SANDBOX SIMULATION =====================
+    function spawnToySoldier() {
+      const walkBlocks = latestPreview?.walkable_blocks || [];
+      let sx = 0, sy = 0;
+      if (walkBlocks.length > 0) {
+        const b = walkBlocks[Math.floor(walkBlocks.length / 2)];
+        sx = 0.5 * (b.min_x + b.max_x);
+        sy = 0.5 * (b.min_y + b.max_y);
+      } else if (latestPreview?.stats?.bounds_m) {
+        const b = latestPreview.stats.bounds_m;
+        sx = 0.5 * (b.min_x + b.max_x);
+        sy = 0.5 * (b.min_y + b.max_y);
+      }
+      const angle = Math.random() * Math.PI * 2;
+      const speed = 0.52;
+      toyNpc.x = sx;
+      toyNpc.y = sy;
+      toyNpc.vx = Math.cos(angle) * speed;
+      toyNpc.vy = Math.sin(angle) * speed;
+      toyNpc.bounces = 0;
+      toyNpc.underTraversals = 0;
+      toyNpc.fogBlocks = 0;
+      toyNpc.trail = [[sx, sy]];
+      toyNpc.status = 'Patrolling walkable floor (0.11m capsule)';
+      toyNpc.lastStepMs = performance.now();
+      updateToyVisuals();
+    }
+
+    function testToyCollision(nx, ny, colliders, fogCells) {
+      const r = TOY_SOLDIER_RADIUS_M;
+
+      // 1. Fog-of-War UNKNOWN cells ALWAYS block the 11cm Toy-Soldier!
+      if (lodState.l1) {
+        for (const f of fogCells) {
+          if (nx + r > f.min_x && nx - r < f.max_x && ny + r > f.min_y && ny - r < f.max_y) {
+            return { blocked: true, kind: 'fog', label: f.reason };
+          }
+        }
+      }
+
+      // 2. Compound Colliders (L2): allow under-chair / under-couch crawlspaces >= 0.11m!
+      let underLabel = null;
+      if (lodState.l2) {
+        for (const c of colliders) {
+          const minX = c.x - c.size_x * 0.5;
+          const maxX = c.x + c.size_x * 0.5;
+          const minY = c.y - c.size_y * 0.5;
+          const maxY = c.y + c.size_y * 0.5;
+          if (nx + r > minX && nx - r < maxX && ny + r > minY && ny - r < maxY) {
+            if (c.archetype === 'slab_with_legs' && c.seat_height_m >= TOY_SOLDIER_HEIGHT_M) {
+              // Check 4 corner leg cylinders only!
+              const lr = c.leg_radius_m + r;
+              const ox = Math.max(0.04, c.size_x * 0.5 - c.leg_radius_m * 1.4);
+              const oy = Math.max(0.04, c.size_y * 0.5 - c.leg_radius_m * 1.4);
+              for (const [lx, ly] of [[-ox, -oy], [ox, -oy], [-ox, oy], [ox, oy]]) {
+                if (Math.hypot(nx - (c.x + lx), ny - (c.y + ly)) < lr) {
+                  return { blocked: true, kind: 'leg', label: `${c.label} leg` };
+                }
+              }
+              underLabel = `Crawling under ${c.label} (slab_with_legs)`;
+            } else if (c.archetype === 'under_clearance_cut' && c.clearance_m >= TOY_SOLDIER_HEIGHT_M) {
+              underLabel = `Traversing ${(c.clearance_m * 100).toFixed(0)}cm crawlspace under ${c.label}`;
+            } else {
+              return { blocked: true, kind: 'collider', label: `${c.label} (${c.archetype})` };
+            }
+          }
+        }
+      }
+
+      // 3. Solid OOB blocks / room walls (unless covered by an open under-clearance collider)
+      if (!underLabel) {
+        for (const b of latestPreview?.oob_blocks || []) {
+          if (nx + r > b.min_x && nx - r < b.max_x && ny + r > b.min_y && ny - r < b.max_y) {
+            return { blocked: true, kind: 'wall', label: `wall (${b.z_max.toFixed(2)}m)` };
+          }
+        }
+      }
+
+      // Keep inside room bounds
+      const bnd = latestPreview?.stats?.bounds_m;
+      if (bnd && (nx < bnd.min_x + 0.08 || nx > bnd.max_x - 0.08 || ny < bnd.min_y + 0.08 || ny > bnd.max_y - 0.08)) {
+        return { blocked: true, kind: 'bounds', label: 'room perimeter' };
+      }
+
+      return { blocked: false, underLabel };
+    }
+
+    function stepToySoldier(now) {
+      if (!toyNpc.active || !latestPreview) return;
+      const dt = Math.min(0.05, Math.max(0.005, (now - toyNpc.lastStepMs) / 1000));
+      toyNpc.lastStepMs = now;
+
+      const colliders = getCompoundColliders();
+      const fogCells = getFogOfWarCells(colliders);
+      const nx = toyNpc.x + toyNpc.vx * dt;
+      const ny = toyNpc.y + toyNpc.vy * dt;
+
+      const hit = testToyCollision(nx, ny, colliders, fogCells);
+      if (hit.blocked) {
+        // Test X-only and Y-only to reflect cleanly off wall normal
+        const hitX = testToyCollision(nx, toyNpc.y, colliders, fogCells).blocked;
+        const hitY = testToyCollision(toyNpc.x, ny, colliders, fogCells).blocked;
+        if (hitX) toyNpc.vx = -toyNpc.vx;
+        if (hitY) toyNpc.vy = -toyNpc.vy;
+        if (!hitX && !hitY) {
+          toyNpc.vx = -toyNpc.vx;
+          toyNpc.vy = -toyNpc.vy;
+        }
+        // Slight perturbation so capsule explores whole floorplan
+        const jitter = (Math.random() - 0.5) * 0.14;
+        const cos = Math.cos(jitter), sin = Math.sin(jitter);
+        const nvx = toyNpc.vx * cos - toyNpc.vy * sin;
+        const nvy = toyNpc.vx * sin + toyNpc.vy * cos;
+        toyNpc.vx = nvx;
+        toyNpc.vy = nvy;
+        toyNpc.bounces += 1;
+        if (hit.kind === 'fog') {
+          toyNpc.fogBlocks += 1;
+          toyNpc.status = `BLOCKED by Fog-of-War (${hit.label})`;
+        } else {
+          toyNpc.status = `Bounced off ${hit.label}`;
+        }
+      } else {
+        toyNpc.x = nx;
+        toyNpc.y = ny;
+        if (hit.underLabel) {
+          toyNpc.underTraversals += 1;
+          toyNpc.status = hit.underLabel;
+        } else {
+          toyNpc.status = `Patrolling (${toyNpc.x.toFixed(2)}, ${toyNpc.y.toFixed(2)})`;
+        }
+        const last = toyNpc.trail[toyNpc.trail.length - 1];
+        if (!last || Math.hypot(nx - last[0], ny - last[1]) > 0.05) {
+          toyNpc.trail.push([nx, ny]);
+          if (toyNpc.trail.length > npcTrailMax) toyNpc.trail.shift();
+        }
+      }
+
+      updateToyVisuals();
+    }
+
+    function updateToyVisuals() {
+      npcMesh.visible = toyNpc.active;
+      npcTrailLine.visible = toyNpc.active;
+      if (toyNpc.active) {
+        npcMesh.position.set(toyNpc.x, TOY_SOLDIER_HEIGHT_M * 0.5, -toyNpc.y);
+        for (let i = 0; i < toyNpc.trail.length; i++) {
+          npcTrailPositions[i * 3] = toyNpc.trail[i][0];
+          npcTrailPositions[i * 3 + 1] = 0.055;
+          npcTrailPositions[i * 3 + 2] = -toyNpc.trail[i][1];
+        }
+        npcTrailGeo.attributes.position.needsUpdate = true;
+        npcTrailGeo.setDrawRange(0, toyNpc.trail.length);
+        document.getElementById('toy-status').textContent =
+          `0.11m NPC: ${toyNpc.status} | bounces=${toyNpc.bounces} | under-pass=${toyNpc.underTraversals} | fog-blocks=${toyNpc.fogBlocks}`;
+      }
+    }
+
+    const btnToySoldier = document.getElementById('btn-toy-soldier');
+    btnToySoldier.addEventListener('click', () => {
+      toyNpc.active = !toyNpc.active;
+      btnToySoldier.textContent = toyNpc.active ? 'Drop 11cm Toy-Soldier NPC: ON' : 'Drop 11cm Toy-Soldier NPC: OFF';
+      btnToySoldier.classList.toggle('active', toyNpc.active);
+      if (toyNpc.active) {
+        spawnToySoldier();
+      } else {
+        updateToyVisuals();
+        document.getElementById('toy-status').textContent = '0.11m capsule sandbox paused.';
+      }
+      draw2d();
+    });
+    document.getElementById('btn-toy-reroll').addEventListener('click', () => {
+      if (!toyNpc.active) {
+        toyNpc.active = true;
+        btnToySoldier.textContent = 'Drop 11cm Toy-Soldier NPC: ON';
+        btnToySoldier.classList.add('active');
+      }
+      spawnToySoldier();
+      draw2d();
+    });
+
+    // ===================== PRIVACY-SAFE ASYNC MULTIPLAYER EXPORT =====================
+    document.getElementById('btn-export-twin').addEventListener('click', async () => {
+      const logEl = document.getElementById('twin-export-log');
+      logEl.textContent = 'Fetching privacy-safe async multiplayer twin from /api/multiplayer-twin...';
+      let twinJson = null;
+      let source = 'server';
+
+      try {
+        const res = await fetch('/api/multiplayer-twin');
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        twinJson = await res.json();
+      } catch {
+        source = 'local-fallback';
+        const colliders = getCompoundColliders();
+        const fogCells = getFogOfWarCells(colliders);
+        twinJson = {
+          schema: 'multiplayer_twin_v1',
+          privacy_safe: true,
+          camera_frames_included: 0,
+          agent_height_m: TOY_SOLDIER_HEIGHT_M,
+          metric_scale_factor: +metricScaleFactor.toFixed(4),
+          doorframe_origin: doorframeOrigin,
+          walkable_blocks: latestPreview?.walkable_blocks || [],
+          compound_colliders: colliders,
+          fog_of_war_cells: fogCells
+        };
+      }
+
+      const serialized = JSON.stringify(twinJson, null, 2);
+      const blob = new Blob([serialized], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'doom_scan_multiplayer_twin.json';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+
+      const kb = (serialized.length / 1024).toFixed(1);
+      logEl.textContent = `Exported (${source}) • ${kb}KB • 0 camera frames • 11cm toy-soldier ready!`;
+    });
+
+    function animate(now) {
       requestAnimationFrame(animate);
+      stepToySoldier(now || performance.now());
       if (activeView === '3d') {
         controls3.update();
         rend3.render(scene3, cam3);
+      } else if (toyNpc.active) {
+        draw2d();
       }
     }
     animate();
 
-    // ===================== 2D TOP-DOWN HEIGHTMAP =====================
+    // ===================== 2D TOP-DOWN HEIGHTMAP + LoD + DOORFRAME =====================
     function resize2d() {
       const r = canvas2d.parentElement.getBoundingClientRect();
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -584,13 +1401,15 @@
       const toY = (y) => h * 0.5 - (y - cy) * scale;
 
       const pal = inputs.palette.value;
-      for (const blk of latestPreview.oob_blocks || []) {
-        const x0 = toX(blk.min_x), y0 = toY(blk.max_y);
-        const rw = (blk.max_x - blk.min_x) * scale, rh = (blk.max_y - blk.min_y) * scale;
-        ctx2d.globalAlpha = blk.measured ? 0.85 : 0.28;
-        ctx2d.fillStyle = hexCss(colorForHeight(blk.z_max, blk.measured, pal));
-        ctx2d.fillRect(x0, y0, rw, rh);
-        ctx2d.globalAlpha = 1.0;
+      if (lodState.l0) {
+        for (const blk of latestPreview.oob_blocks || []) {
+          const x0 = toX(blk.min_x), y0 = toY(blk.max_y);
+          const rw = (blk.max_x - blk.min_x) * scale, rh = (blk.max_y - blk.min_y) * scale;
+          ctx2d.globalAlpha = blk.measured ? 0.82 : 0.28;
+          ctx2d.fillStyle = hexCss(colorForHeight(blk.z_max, blk.measured, pal));
+          ctx2d.fillRect(x0, y0, rw, rh);
+          ctx2d.globalAlpha = 1.0;
+        }
       }
 
       ctx2d.fillStyle = 'rgba(28, 92, 56, 0.85)';
@@ -601,16 +1420,95 @@
         );
       }
 
-      // Optional carved station boxes
-      for (const st of latestPreview.stations || []) {
-        const sw = st.size_x * scale, sd = st.size_y * scale;
-        const sx = toX(st.x) - sw * 0.5, sy = toY(st.y) - sd * 0.5;
-        ctx2d.strokeStyle = '#ff5da8';
-        ctx2d.lineWidth = 2;
-        ctx2d.strokeRect(sx, sy, sw, sd);
-        ctx2d.fillStyle = '#ffe3f0';
+      const colliders = getCompoundColliders();
+
+      // L1 Fog-of-War UNKNOWN cells
+      if (lodState.l1) {
+        const fogCells = getFogOfWarCells(colliders);
+        for (const f of fogCells) {
+          const x0 = toX(f.min_x), y0 = toY(f.max_y);
+          const rw = (f.max_x - f.min_x) * scale, rh = (f.max_y - f.min_y) * scale;
+          ctx2d.fillStyle = 'rgba(168, 117, 255, 0.34)';
+          ctx2d.fillRect(x0, y0, rw, rh);
+          ctx2d.strokeStyle = '#c8a2ff';
+          ctx2d.setLineDash([4, 3]);
+          ctx2d.lineWidth = 1.4;
+          ctx2d.strokeRect(x0, y0, rw, rh);
+          ctx2d.setLineDash([]);
+          ctx2d.fillStyle = '#efe2ff';
+          ctx2d.font = 'bold 9px monospace';
+          ctx2d.fillText('UNKNOWN', x0 + 4, y0 + 11);
+        }
+      }
+
+      // L2 Compound Colliders (with visible open under-space / legs / crawlspace)
+      if (lodState.l2) {
+        for (const c of colliders) {
+          const sw = c.size_x * scale, sd = c.size_y * scale;
+          const sx = toX(c.x) - sw * 0.5, sy = toY(c.y) - sd * 0.5;
+          const isSel = c.id === selectedClusterId;
+
+          if (c.archetype === 'slab_with_legs') {
+            ctx2d.fillStyle = 'rgba(56, 242, 194, 0.14)';
+            ctx2d.fillRect(sx, sy, sw, sd);
+            ctx2d.strokeStyle = isSel ? '#2dff88' : '#38f2c2';
+            ctx2d.lineWidth = isSel ? 2.5 : 1.6;
+            ctx2d.setLineDash([5, 3]);
+            ctx2d.strokeRect(sx, sy, sw, sd);
+            ctx2d.setLineDash([]);
+            // 4 corner legs
+            const lr = Math.max(3, c.leg_radius_m * scale);
+            ctx2d.fillStyle = '#f0c238';
+            for (const [lx, ly] of [[sx + lr, sy + lr], [sx + sw - lr, sy + lr], [sx + lr, sy + sd - lr], [sx + sw - lr, sy + sd - lr]]) {
+              ctx2d.beginPath();
+              ctx2d.arc(lx, ly, lr, 0, Math.PI * 2);
+              ctx2d.fill();
+            }
+            ctx2d.fillStyle = '#d4fff3';
+            ctx2d.font = 'bold 9px monospace';
+            ctx2d.fillText(`${c.label.toUpperCase()} [LEGS]`, sx + 4, sy + 12);
+          } else if (c.archetype === 'under_clearance_cut') {
+            ctx2d.fillStyle = 'rgba(45, 255, 136, 0.18)';
+            ctx2d.fillRect(sx, sy, sw, sd);
+            ctx2d.strokeStyle = isSel ? '#2dff88' : '#5ce1ff';
+            ctx2d.lineWidth = isSel ? 2.5 : 1.8;
+            ctx2d.strokeRect(sx, sy, sw, sd);
+            ctx2d.strokeStyle = '#2dff88';
+            ctx2d.setLineDash([3, 3]);
+            ctx2d.strokeRect(sx + 4, sy + 4, Math.max(4, sw - 8), Math.max(4, sd - 8));
+            ctx2d.setLineDash([]);
+            ctx2d.fillStyle = '#c8ffe0';
+            ctx2d.font = 'bold 9px monospace';
+            ctx2d.fillText(`${c.label.toUpperCase()} [14cm CUT]`, sx + 6, sy + 14);
+          } else {
+            ctx2d.strokeStyle = isSel ? '#2dff88' : '#ff5da8';
+            ctx2d.lineWidth = isSel ? 2.5 : 1.8;
+            ctx2d.strokeRect(sx, sy, sw, sd);
+            ctx2d.fillStyle = '#ffe3f0';
+            ctx2d.font = 'bold 9px monospace';
+            ctx2d.fillText(`${c.label.toUpperCase()} [${c.archetype}]`, sx + 4, sy + 12);
+          }
+        }
+      }
+
+      // Doorframe origin vector (2-Pt Doorframe Align)
+      if (doorframeOrigin) {
+        const [ax, ay] = doorframeOrigin.corner_a;
+        const [bx, by] = doorframeOrigin.corner_b;
+        ctx2d.strokeStyle = '#2dff88';
+        ctx2d.lineWidth = 3;
+        ctx2d.beginPath();
+        ctx2d.moveTo(toX(ax), toY(ay));
+        ctx2d.lineTo(toX(bx), toY(by));
+        ctx2d.stroke();
+        ctx2d.fillStyle = '#2dff88';
         ctx2d.font = 'bold 10px monospace';
-        ctx2d.fillText(st.label.toUpperCase(), sx + 4, sy + 12);
+        ctx2d.fillText('ORIGIN 0.813m', toX(0.5 * (ax + bx)) + 4, toY(0.5 * (ay + by)) - 4);
+      } else if (doorframePickA) {
+        ctx2d.fillStyle = '#2dff88';
+        ctx2d.beginPath();
+        ctx2d.arc(toX(doorframePickA.x), toY(doorframePickA.y), 5, 0, Math.PI * 2);
+        ctx2d.fill();
       }
 
       // Phone path
@@ -622,6 +1520,24 @@
         ctx2d.moveTo(toX(path[0][0]), toY(path[0][1]));
         for (let i = 1; i < path.length; i++) ctx2d.lineTo(toX(path[i][0]), toY(path[i][1]));
         ctx2d.stroke();
+      }
+
+      // 11cm Toy-Soldier NPC & bounce trajectory trail
+      if (toyNpc.active) {
+        if (toyNpc.trail.length > 1) {
+          ctx2d.strokeStyle = 'rgba(255, 75, 110, 0.8)';
+          ctx2d.lineWidth = 1.6;
+          ctx2d.beginPath();
+          ctx2d.moveTo(toX(toyNpc.trail[0][0]), toY(toyNpc.trail[0][1]));
+          for (let i = 1; i < toyNpc.trail.length; i++) {
+            ctx2d.lineTo(toX(toyNpc.trail[i][0]), toY(toyNpc.trail[i][1]));
+          }
+          ctx2d.stroke();
+        }
+        ctx2d.fillStyle = '#ff4b6e';
+        ctx2d.beginPath();
+        ctx2d.arc(toX(toyNpc.x), toY(toyNpc.y), Math.max(4, TOY_SOLDIER_RADIUS_M * scale * 1.4), 0, Math.PI * 2);
+        ctx2d.fill();
       }
 
       // Active station drag box
@@ -637,11 +1553,63 @@
       }
     }
 
-    canvas2d.addEventListener('pointerdown', (e) => {
+    canvas2d.addEventListener('pointerdown', async (e) => {
+      const pt = screenToWorld2d(e.clientX, e.clientY);
+
+      if (tool2d === 'doorframe') {
+        if (!doorframePickA) {
+          doorframePickA = pt;
+          document.getElementById('doorframe-status').textContent = 'Corner A set — click Corner B (0.813m)';
+          draw2d();
+          return;
+        }
+        const cornerA = [+doorframePickA.x.toFixed(3), +doorframePickA.y.toFixed(3)];
+        const cornerB = [+pt.x.toFixed(3), +pt.y.toFixed(3)];
+        const obsW = Math.hypot(cornerB[0] - cornerA[0], cornerB[1] - cornerA[1]);
+        doorframePickA = null;
+        doorframeOrigin = { corner_a: cornerA, corner_b: cornerB, expected_width_m: DOORFRAME_EXPECTED_WIDTH_M };
+        try {
+          const res = await fetch('/api/doorframe-align', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(doorframeOrigin)
+          });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const data = await res.json();
+          metricScaleFactor = Number(data.scale_factor ?? (obsW > 0.05 ? DOORFRAME_EXPECTED_WIDTH_M / obsW : 1.0));
+          metricScaleConfidence = Number(data.scale_confidence ?? 0.94);
+          document.getElementById('doorframe-status').textContent = `Origin locked! w=${obsW.toFixed(2)}m -> ${metricScaleFactor.toFixed(2)}x`;
+        } catch {
+          metricScaleFactor = obsW > 0.05 ? DOORFRAME_EXPECTED_WIDTH_M / obsW : 1.0;
+          metricScaleConfidence = 0.88;
+          document.getElementById('doorframe-status').textContent = `Origin locked (local) • w=${obsW.toFixed(2)}m`;
+        }
+        document.getElementById('scale-readout').textContent = `Scale: ${metricScaleFactor.toFixed(3)}x (${Math.round(metricScaleConfidence * 100)}%)`;
+        rebuildThree(true);
+        draw2d();
+        return;
+      }
+
+      if (tool2d === 'watch') {
+        // Click-to-select a cluster/station for the Flywheel Inspector
+        const colliders = getCompoundColliders();
+        const hit = colliders.find((c) =>
+          pt.x >= c.x - c.size_x * 0.5 && pt.x <= c.x + c.size_x * 0.5 &&
+          pt.y >= c.y - c.size_y * 0.5 && pt.y <= c.y + c.size_y * 0.5
+        );
+        if (hit) {
+          selectedClusterId = hit.id;
+          syncClusterInspector();
+          draw2d();
+        }
+        return;
+      }
+
       if (tool2d !== 'station') return;
-      dragStart = screenToWorld2d(e.clientX, e.clientY);
-      dragCurr = dragStart;
+      dragStart = pt;
+      dragCurr = pt;
     });
+
     canvas2d.addEventListener('pointermove', (e) => {
       const pt = screenToWorld2d(e.clientX, e.clientY);
       if (dragStart) {
@@ -660,6 +1628,7 @@
         hoverZEl.textContent = `Walkable / Empty (0.00m) at (${pt.x.toFixed(2)}, ${pt.y.toFixed(2)})`;
       }
     });
+
     window.addEventListener('pointerup', async () => {
       if (!dragStart || !dragCurr) return;
       const sx = Math.abs(dragCurr.x - dragStart.x);
@@ -680,8 +1649,9 @@
       }
       const label = (document.getElementById('station-label').value || 'station').trim();
       const stations = [...(currentRawScan?.stations || [])];
+      const newId = `station_${stations.length + 1}`;
       stations.push({
-        id: `station_${stations.length + 1}`,
+        id: newId,
         label,
         center: [+cx.toFixed(3), +(-cy).toFixed(3)],
         size: [+sx.toFixed(2), +sy.toFixed(2), +maxZ.toFixed(2)],
@@ -689,6 +1659,7 @@
         z_max: +maxZ.toFixed(2),
         yaw_rad: 0.0
       });
+      selectedClusterId = newId;
       await fetch('/api/scan/delta', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -698,6 +1669,7 @@
     });
 
     document.getElementById('btn-clear-stations').addEventListener('click', async () => {
+      clusterOverrides.clear();
       await fetch('/api/scan/delta', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -723,6 +1695,7 @@
         document.getElementById('st-area').textContent = `${st.walkable_area_m2} m²`;
         document.getElementById('st-blocks').textContent = `${st.oob_blocks} (${st.compression_ratio}x)`;
 
+        syncClusterInspector();
         if (activeView === '3d') rebuildThree(false);
         else draw2d();
       } catch (e) {}
@@ -735,6 +1708,8 @@
     });
 
     document.getElementById('btn-clear').addEventListener('click', async () => {
+      clusterOverrides.clear();
+      doorframeOrigin = null;
       await fetch('/api/scan/delta', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },

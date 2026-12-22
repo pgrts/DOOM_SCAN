@@ -1,0 +1,34 @@
+The search for "cli resume conversation shift tab permissions reload settings.json" returned the following summary:
+To manage your Antigravity CLI experience, you can use the following commands and keyboard shortcuts:
+
+### **Resuming Conversations**
+*   **/resume** (or aliases **/switch**, **/conversation**): Opens an interactive TUI overlay to browse, search, and load previous conversation threads[1][2][3].
+*   **Direct Resume:** Use `/resume <conversation-id>` (or a unique prefix) to jump directly to a specific session without opening the picker[2][4][5].
+*   **Picker Controls:**
+    *   **↑ / ↓:** Navigate the list[4][5].
+    *   **← / →:** Page through older history blocks[4][5].
+    *   **Ctrl + F:** Toggle between a flat chronological list and a workspace-grouped view[2][4][5].
+    *   **Ctrl + E:** Expand or collapse workspace groups[4][5].
+    *   **Esc:** Clear search or close the picker[5].
+
+### **Settings and Permissions**
+*   **/permissions:** Manages the agent's permission rules via an interactive panel[3].
+*   **Reloading/Editing Settings:** 
+    *   To customize keybindings, use **/keybindings** to open `~/.gemini/antigravity-cli/keybindings.json` in your configured editor[6][3].
+    *   General configuration can often be managed via **/config**[7]. Modifications to JSON configuration files in the CLI typically take effect upon saving, though restarting the session may be required depending on the specific setting[6][3].
+
+### **Additional Keyboard Shortcuts**
+*   **Shift + A:** Approve all generated artifacts in the Review panel[3].
+*   **F4:** Delete the selected conversation (in the `/resume` picker)[3].
+*   *Note: Many actions (like approving tools or commands) can also be confirmed via `y` or `n` prompts[3].*
+
+Sources:
+[1] [antigravity.google](https://vertexaisearch.cloud.google.com/grounding-api-redirect/AUZIYQHPFX29G4B42rK76tB8Teb3jGdfMiBDL9-57KKPTxi0cyG3bR2aacf7tJiYh2zmLRmXFYd-MzhDOBu1X_xWDubHcCBOjNVq_6C0bw2vGdGGA0fWf5wigkKBFS31DbZTPObFWJos)
+[2] [antigravity.google](https://vertexaisearch.cloud.google.com/grounding-api-redirect/AUZIYQF26DJabXtUWCT79vOL5vdOPzECuwLcw4NU7vGW2taDhzWYNbkEhbyjy4K1-faYDCIFQ6RciShfdeJxif6CsPWpe6L6ezZTJ6b7T-ICqzilM7aDwIp-Nl18lMp8FREf76h800ZJlQ5CBg==)
+[3] [antigravity.google](https://vertexaisearch.cloud.google.com/grounding-api-redirect/AUZIYQF1pbe2mAJMZ-FLDBN2sDnjvVxOizm76YxT5lq68DlXp1jpGnvhKkfnKNdBjcrhAxDB0avmq2OYovXN43lYNcWT_dvuvnPURqFndVfgE8hy5pBiuuU5_TCCdfCvpI8lbt6v)
+[4] [antigravity.google](https://vertexaisearch.cloud.google.com/grounding-api-redirect/AUZIYQH2bifKdU6liMnYxAFe8VmsQalyXrMtLQWEqFYe3dDYoLpwQTf5q1BXumuXciBVSR_r9SZ_PzSCk3kZ7IOiGgp3ACTqaSO4b_WXyICqIuLKgFC31jTdus-xrOwcwkCbAl21qzwNMsQp1msCKJ6QkaNpiuBIofDrtm7UZeiOTw==)
+[5] [antigravity.google](https://vertexaisearch.cloud.google.com/grounding-api-redirect/AUZIYQGCCEGHRB8cXbA_Exj4ounB4pWHeHcmle8KJsHlpTskxDUYrTyYJLZ-gw7_p2TKEotZtnlXe_e4yE2ZYfGJe9b8vNxBhvbB7O_H-YbfGlm3-YQWRJKOvOjqIMqEajPfJGMBwSHfKf7NSodXwN8ekYT5qf1CeRMMX_E2eVxk)
+[6] [antigravity.google](https://vertexaisearch.cloud.google.com/grounding-api-redirect/AUZIYQHvFXPt1CQ83YZAJzQUgLBuKx4tU8-l02nDfxeaQQO1DKtpP8SnUDGr_bdfBTKWOq4gE8q9kN-mdbR-bebM3nHBQcgKBu_E_QwZog2koUewtYa-w2PTf-Zse6_Efckvqg0=)
+[7] [antigravity.google](https://vertexaisearch.cloud.google.com/grounding-api-redirect/AUZIYQEfyZQdiwFRWfIPmts_tILORM0tzW3Ear6eqoJb5JT9rSgPESbowO0mtd9Xm5YMFqIapFHw7jEYSIzNVjNfSVnLfjD8hg7dBMOqCxOf6OidjE0Qgf-Lux4JQ7dKU1M5AeIiIH5I)
+
+Note: Source URLs are HTTP redirects; check where they resolve if you need the direct link.
