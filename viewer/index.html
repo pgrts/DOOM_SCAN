@@ -1,0 +1,456 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DOOM_SCAN v2 — Side-by-Side Keyframe, Anchor &amp; 3D Twin Inspector</title>
+  <style>
+    :root {
+      --bg: #070b10;
+      --panel: #101720;
+      --border: rgba(92, 225, 255, 0.24);
+      --cyan: #5ce1ff;
+      --green: #2dff88;
+      --gold: #f6c945;
+      --orange: #f07b33;
+      --red: #ff5d73;
+      --text: #e8f1f6;
+      --muted: #8aa3b5;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      height: 100%;
+      background: var(--bg);
+      color: var(--text);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      overflow: hidden;
+    }
+    .app {
+      display: grid;
+      grid-template-rows: 48px 1fr;
+      height: 100vh;
+    }
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 0 14px;
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+    }
+    .brand { font-size: 13px; font-weight: 800; color: var(--cyan); letter-spacing: 0.06em; }
+    .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .btn, select {
+      background: rgba(92, 225, 255, 0.10);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      padding: 6px 10px;
+      font: inherit;
+      font-size: 11px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .btn-green { border-color: var(--green); color: var(--green); background: rgba(45, 255, 136, 0.14); }
+    .btn-gold { border-color: var(--gold); color: var(--gold); background: rgba(246, 201, 69, 0.14); }
+    .btn.active { border-color: var(--cyan); background: rgba(92, 225, 255, 0.25); color: var(--cyan); }
+
+    .split {
+      display: grid;
+      grid-template-columns: 44% 1fr;
+      height: 100%;
+      overflow: hidden;
+    }
+    .left-pane {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      padding: 12px;
+      border-right: 1px solid var(--border);
+      background: #0a1017;
+      overflow-y: auto;
+    }
+    .kf-wrap {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 4 / 3;
+      background: #04070a;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      overflow: hidden;
+    }
+    #kf-img, #kf-overlay {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 10px;
+      font-size: 11px;
+    }
+    .card h3 {
+      margin: 0 0 6px;
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.07em;
+      color: var(--cyan);
+    }
+    .stats {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+    }
+    .stat { background: rgba(0,0,0,0.28); border-radius: 6px; padding: 6px 8px; }
+    .stat .k { color: var(--muted); font-size: 10px; }
+    .stat .v { font-size: 13px; font-weight: 800; margin-top: 2px; }
+    .log {
+      white-space: pre-wrap;
+      font-size: 10px;
+      color: var(--muted);
+      line-height: 1.45;
+      max-height: 165px;
+      overflow-y: auto;
+    }
+    .right-pane { position: relative; background: #05080c; }
+    #view3d { position: absolute; inset: 0; width: 100%; height: 100%; }
+    .overlay-badge {
+      position: absolute;
+      bottom: 12px;
+      left: 12px;
+      background: rgba(7, 11, 16, 0.88);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 6px 10px;
+      font-size: 10px;
+      color: var(--muted);
+      pointer-events: none;
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <div class="topbar">
+      <div class="brand">DOOM_SCAN v2 // SIDE-BY-SIDE CAPTURE &amp; ANCHOR INSPECTOR</div>
+      <div class="row">
+        <select id="sel-session" aria-label="Capture Session"></select>
+        <button class="btn btn-gold" id="btn-demo" type="button">Load Open-Leg Chair Demo</button>
+        <button class="btn" id="btn-lock-pov" type="button">Lock 3D View to Keyframe POV: OFF</button>
+        <button class="btn btn-green" id="btn-push-blender" type="button">Push Twin to Blender (:9876)</button>
+      </div>
+    </div>
+
+    <div class="split">
+      <!-- Left Pane: Captured Keyframe + Projected Gold Anchors + Metrics -->
+      <div class="left-pane">
+        <div class="row" style="justify-content:space-between;">
+          <span style="font-size:11px; color:var(--cyan);">Android App PC URL: <strong id="lan-url">...</strong></span>
+          <span id="kf-label" style="font-size:11px; color:var(--muted);">No session loaded</span>
+        </div>
+
+        <div class="kf-wrap">
+          <img id="kf-img" alt="Captured ARCore Keyframe" />
+          <canvas id="kf-overlay" width="640" height="480"></canvas>
+        </div>
+
+        <div class="row">
+          <button class="btn" id="btn-prev" type="button">&larr; Prev</button>
+          <input id="kf-slider" type="range" min="0" max="0" value="0" style="flex:1; accent-color:var(--cyan);" />
+          <button class="btn" id="btn-next" type="button">Next &rarr;</button>
+        </div>
+
+        <div class="card">
+          <h3>3D Ray-Carved Gremlin Clearances &amp; Anchoring</h3>
+          <div class="stats">
+            <div class="stat"><div class="k">3D Points</div><div class="v" style="color:var(--cyan);" id="st-pts">0</div></div>
+            <div class="stat"><div class="k">Gold Anchors / Reloc</div><div class="v" style="color:var(--gold);" id="st-anc">0</div></div>
+            <div class="stat"><div class="k">Under-Chair Passable</div><div class="v" style="color:var(--green);" id="st-under">0 m²</div></div>
+            <div class="stat"><div class="k">MAP Scale Lock</div><div class="v" style="color:var(--orange);" id="st-scale">--</div></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>Spatial-Temporal Anchor Judge (`generate_anchors()`)</h3>
+          <div id="anchor-log" class="log">Click "Load Open-Leg Chair Demo" or upload a bundle.zip from your Pixel 8a native ARCore app.</div>
+        </div>
+      </div>
+
+      <!-- Right Pane: Interactive 3D Point Cloud + Camera Frustums + Compound Colliders -->
+      <div class="right-pane">
+        <div id="view3d"></div>
+        <div class="overlay-badge" id="status-bar">
+          Green = open-leg passable collider | Gold cubes = gold anchors | Cyan = walls &amp; camera frustums
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.172.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.172.0/examples/jsm/"
+      }
+    }
+  </script>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+    const selSession = document.getElementById('sel-session');
+    const kfImg = document.getElementById('kf-img');
+    const kfCanvas = document.getElementById('kf-overlay');
+    const kfCtx = kfCanvas.getContext('2d');
+    const kfSlider = document.getElementById('kf-slider');
+    const kfLabel = document.getElementById('kf-label');
+    const anchorLog = document.getElementById('anchor-log');
+    const statusBar = document.getElementById('status-bar');
+    const btnLockPov = document.getElementById('btn-lock-pov');
+
+    let currentSession = null;
+    let kfIdx = 0;
+    let lockPov = false;
+
+    // Three.js scene (Three.js Y-up: map Blender (x, y, z_up) -> Three (x, z_up, -y))
+    const view3d = document.getElementById('view3d');
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x05080c);
+    const cam = new THREE.PerspectiveCamera(58, 1, 0.05, 80);
+    cam.position.set(1.8, 2.2, 1.8);
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    view3d.appendChild(renderer.domElement);
+
+    const controls = new OrbitControls(cam, renderer.domElement);
+    controls.enableDamping = true;
+    scene.add(new THREE.HemisphereLight(0xdff8ff, 0x16222c, 1.3));
+    const dl = new THREE.DirectionalLight(0xffffff, 1.0);
+    dl.position.set(5, 10, 4);
+    scene.add(dl);
+    scene.add(new THREE.GridHelper(8, 16, 0x244052, 0x111d26));
+
+    const worldGroup = new THREE.Group();
+    const activeCamMarker = new THREE.Mesh(
+      new THREE.SphereGeometry(0.06, 12, 12),
+      new THREE.MeshBasicMaterial({ color: 0xff5d73 })
+    );
+    activeCamMarker.visible = false;
+    scene.add(worldGroup, activeCamMarker);
+
+    function resize3d() {
+      const w = view3d.clientWidth || 600;
+      const h = view3d.clientHeight || 500;
+      cam.aspect = w / h;
+      cam.updateProjectionMatrix();
+      renderer.setSize(w, h, false);
+    }
+    window.addEventListener('resize', resize3d);
+    resize3d();
+    (function loop() {
+      requestAnimationFrame(loop);
+      controls.update();
+      renderer.render(scene, cam);
+    })();
+
+    function render3dSession(data) {
+      while (worldGroup.children.length) worldGroup.remove(worldGroup.children[0]);
+
+      // 1. Dense / ARCore point cloud
+      const pts = data.points || [];
+      if (pts.length > 0) {
+        const pos = new Float32Array(pts.length * 3);
+        const col = new Float32Array(pts.length * 3);
+        const c = new THREE.Color();
+        for (let i = 0; i < pts.length; i++) {
+          const [bx, by, bz] = pts[i];
+          pos[i * 3] = bx;
+          pos[i * 3 + 1] = bz;
+          pos[i * 3 + 2] = -by;
+          if (bz < 0.08) c.setHex(0x1f7a4c);
+          else if (bz < 0.55) c.setHex(0xf6c945);
+          else if (bz < 1.35) c.setHex(0xf07b33);
+          else c.setHex(0x5ce1ff);
+          col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b;
+        }
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+        geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+        worldGroup.add(new THREE.Points(geo, new THREE.PointsMaterial({ size: 0.035, vertexColors: true })));
+      }
+
+      // 2. Compiled Walls & Compound Colliders (translucent wireframe overlay)
+      const drawParts = (list, colorHex, opacity) => {
+        const mat = new THREE.MeshStandardMaterial({
+          color: colorHex,
+          transparent: true,
+          opacity,
+          roughness: 0.55
+        });
+        for (const item of list || []) {
+          for (const p of item.parts || []) {
+            const h = Math.max(0.02, p.z_max - p.z_min);
+            const m = new THREE.Mesh(new THREE.BoxGeometry(p.sx, h, p.sy), mat);
+            m.position.set(p.cx, p.z_min + h * 0.5, -p.cy);
+            m.rotation.y = p.yaw_rad || 0;
+            worldGroup.add(m);
+          }
+        }
+      };
+      drawParts(data.compiled_walls, 0x5ce1ff, 0.35);
+      drawParts(data.compiled_clusters, 0x2dff88, 0.55);
+
+      // 3. Gold / Silver Anchors
+      for (const anc of (data.anchors?.anchors || [])) {
+        const [ax, ay, az] = anc.xyz_blender || [0, 0, 0];
+        const colHex = anc.tier === 'gold' ? 0xf6c945 : (anc.tier === 'silver' ? 0x5ce1ff : 0xff5d73);
+        const cube = new THREE.Mesh(
+          new THREE.BoxGeometry(0.08, 0.08, 0.08),
+          new THREE.MeshBasicMaterial({ color: colHex })
+        );
+        cube.position.set(ax, az, -ay);
+        worldGroup.add(cube);
+      }
+
+      // 4. Keyframe camera trajectory line
+      const kfs = data.keyframes || [];
+      if (kfs.length > 1) {
+        const linePts = kfs.map((k) => new THREE.Vector3(k.camera_xyz_blender[0], k.camera_xyz_blender[2], -k.camera_xyz_blender[1]));
+        worldGroup.add(
+          new THREE.Line(
+            new THREE.BufferGeometry().setFromPoints(linePts),
+            new THREE.LineBasicMaterial({ color: 0xff5d73 })
+          )
+        );
+      }
+    }
+
+    function showKeyframe(index) {
+      if (!currentSession || !currentSession.keyframes?.length) return;
+      const kfs = currentSession.keyframes;
+      kfIdx = Math.max(0, Math.min(kfs.length - 1, index));
+      kfSlider.value = String(kfIdx);
+      const kf = kfs[kfIdx];
+      kfImg.src = kf.rgb_url;
+      kfLabel.textContent = `${kf.kf_id} (${kfIdx + 1}/${kfs.length}) • ${kf.depth_mode}`;
+
+      // Draw anchor projections onto the left keyframe overlay
+      kfCtx.clearRect(0, 0, kfCanvas.width, kfCanvas.height);
+      const iw = Number(kf.intrinsics?.width || 640);
+      const ih = Number(kf.intrinsics?.height || 480);
+      for (const anc of (currentSession.anchors?.anchors || [])) {
+        const pr = (anc.keyframe_projections || []).find((p) => p.kf_id === kf.kf_id);
+        if (!pr) continue;
+        const px = (pr.u / iw) * kfCanvas.width;
+        const py = (pr.v / ih) * kfCanvas.height;
+        kfCtx.strokeStyle = anc.tier === 'gold' ? '#2dff88' : '#f6c945';
+        kfCtx.lineWidth = 2.5;
+        kfCtx.beginPath();
+        kfCtx.arc(px, py, 10, 0, Math.PI * 2);
+        kfCtx.stroke();
+        kfCtx.fillStyle = kfCtx.strokeStyle;
+        kfCtx.font = 'bold 13px monospace';
+        kfCtx.fillText(`${anc.anchor_id} (${anc.tier})`, px + 13, py + 4);
+      }
+
+      // Highlight active keyframe camera in 3D & optionally snap 3D camera to its POV
+      const [cx, cy, cz] = kf.camera_xyz_blender;
+      activeCamMarker.visible = true;
+      activeCamMarker.position.set(cx, cz, -cy);
+      if (lockPov) {
+        cam.position.set(cx, cz, -cy);
+        controls.target.set(0, 0.5, -1.2);
+        controls.update();
+      }
+    }
+
+    async function loadSession(sid) {
+      const res = await fetch(`/api/session/${encodeURIComponent(sid)}`);
+      if (!res.ok) return;
+      const data = await res.json();
+      currentSession = data;
+      const brief = data.teacher_brief || {};
+      const gc = brief.gremlin_clearances || {};
+      const anc = brief.anchors || {};
+      const reloc = anc.downstream_relocalization_check || {};
+      const sc = anc.accidental_ruler_scale || {};
+
+      document.getElementById('st-pts').textContent = (data.total_points || 0).toLocaleString();
+      document.getElementById('st-anc').textContent = `${anc.gold_count || 0} gold` +
+        (reloc.tested ? ` (${(reloc.rmse_m * 100).toFixed(1)}cm)` : '');
+      document.getElementById('st-under').textContent =
+        `${gc.gremlin_under_furniture_passable_m2 ?? 0} m² (max ${gc.max_measured_under_clearance_m ?? 0}m)`;
+      document.getElementById('st-scale').textContent =
+        sc.rulers_used ? `${sc.scale}x (±${(sc.scale_uncertainty * 100).toFixed(1)}%)` : 'needs ruler';
+
+      anchorLog.textContent = (data.anchors?.anchors || []).map((a) =>
+        `[${a.tier.toUpperCase()} ${a.score}] ${a.anchor_id} (${a.label}) @ (${a.xyz_blender.join(', ')}) ` +
+        `vis=${a.metrics.visible_keyframes} KFs, base=${a.metrics.max_baseline_m}m, drift=${(a.metrics.temporal_rms_drift_m * 1000).toFixed(1)}mm — ${a.judge_note}`
+      ).join('\n') || 'No anchors scored yet.';
+
+      kfSlider.max = String(Math.max(0, (data.keyframes || []).length - 1));
+      render3dSession(data);
+      showKeyframe(0);
+    }
+
+    async function refreshSessions(selectId = null) {
+      const res = await fetch('/api/sessions');
+      const data = await res.json();
+      document.getElementById('lan-url').textContent = data.lan_url || 'http://localhost:8000';
+      selSession.innerHTML = '';
+      for (const s of data.sessions || []) {
+        const opt = document.createElement('option');
+        opt.value = s.session_id;
+        opt.textContent = `${s.session_id} (${s.keyframe_count ?? '?'} KFs, ${s.gold_anchors ?? 0} gold)`;
+        selSession.appendChild(opt);
+      }
+      const target = selectId || (data.sessions?.[0]?.session_id ?? null);
+      if (target) {
+        selSession.value = target;
+        await loadSession(target);
+      }
+    }
+
+    selSession.addEventListener('change', () => loadSession(selSession.value));
+    kfSlider.addEventListener('input', () => showKeyframe(parseInt(kfSlider.value, 10)));
+    document.getElementById('btn-prev').addEventListener('click', () => showKeyframe(kfIdx - 1));
+    document.getElementById('btn-next').addEventListener('click', () => showKeyframe(kfIdx + 1));
+
+    btnLockPov.addEventListener('click', () => {
+      lockPov = !lockPov;
+      btnLockPov.classList.toggle('active', lockPov);
+      btnLockPov.textContent = lockPov ? 'Lock 3D View to Keyframe POV: ON' : 'Lock 3D View to Keyframe POV: OFF';
+      showKeyframe(kfIdx);
+    });
+
+    document.getElementById('btn-demo').addEventListener('click', async () => {
+      statusBar.textContent = 'Generating open-leg chair capture bundle & running 3D ray carving...';
+      const res = await fetch('/api/demo', { method: 'POST' });
+      const data = await res.json();
+      await refreshSessions(data.session_id);
+      statusBar.textContent = `Loaded ${data.session_id} • Open under-chair crawlspace verified in 3D voxels!`;
+    });
+
+    document.getElementById('btn-push-blender').addEventListener('click', async () => {
+      statusBar.textContent = 'Pushing sculpted digital twin to Blender 5.2 (:9876)...';
+      try {
+        const res = await fetch('/api/blender/push', { method: 'POST' });
+        const data = await res.json();
+        statusBar.textContent = data.ok
+          ? `Blender OK: created ${data.result?.objects_created} objs (${data.result?.total_tris} tris)`
+          : `Blender offline: ${data.error}`;
+      } catch (e) {
+        statusBar.textContent = `Blender error: ${e.message}`;
+      }
+    });
+
+    refreshSessions();
+  </script>
+</body>
+</html>

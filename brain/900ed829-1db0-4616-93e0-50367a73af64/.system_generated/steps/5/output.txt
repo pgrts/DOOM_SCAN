@@ -1,2 +1,0 @@
-Duration: 30m55s
-Cron schedule cancelled after 11 iterations.

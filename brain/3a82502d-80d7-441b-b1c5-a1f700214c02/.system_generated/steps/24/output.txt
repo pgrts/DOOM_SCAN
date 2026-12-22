@@ -1,9 +1,0 @@
-head: #6 (tail_from_seq: #1)
-| member | state | parked on | read | last post |
-|---|---|---|---|---|
-| blender-lod | working | — | #5 | — |
-| coordinator | waiting | mentions after #5 | #5 | #5 2026-12-22 13:13:25 |
-| mcp-integrator | waiting | mentions after #6 | #6 | — |
-| monitor | working | — | #6 | — |
-| verifier | waiting | mentions after #5 | #5 | — |
-| webxr-ui | waiting | mentions after #6 | #6 | #6 2026-12-22 13:15:47 |

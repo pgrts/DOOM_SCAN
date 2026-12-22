@@ -1,9 +1,18 @@
 __pycache__/
 *.py[cod]
-.pytest_cache/
-data/apartment_scan.json
-data/apartment_scan.json.tmp
-data/dev_cert.pem
-data/dev_key.pem
+.venv/
+venv/
+brain/
+captures/
+data/
 *.glb
-.DS_Store
+*.blend1
+*.tmp
+
+# Android Studio / Gradle build artifacts
+android_capture/.gradle/
+android_capture/build/
+android_capture/app/build/
+android_capture/local.properties
+*.iml
+.idea/

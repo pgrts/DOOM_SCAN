@@ -1,1 +1,0 @@
-Made 1 replacement in D:\webxr\Doom_scan\open_models\runners.py starting at line 1149 (+8/-2 lines).
