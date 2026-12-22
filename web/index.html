@@ -3,16 +3,15 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>DOOM_SCAN — Pixel 8a Speed-Run WebXR</title>
+  <title>DOOM_SCAN 2.5D — Pixel 8a WebXR Depth Scanner</title>
   <style>
     :root {
-      --bg: #090d11;
-      --panel: rgba(9, 15, 22, 0.80);
-      --border: rgba(102, 232, 255, 0.30);
+      --bg: #080c10;
+      --panel: rgba(9, 15, 22, 0.82);
+      --border: rgba(92, 225, 255, 0.30);
       --walk: #2dff88;
       --ice: #5ce1ff;
-      --station: #ffb84d;
-      --sector: #c77dff;
+      --warn: #ffb84d;
       --danger: #ff5d73;
       --text: #e9f2f7;
       --muted: #8fa6b8;
@@ -76,7 +75,7 @@
       border: 1px solid currentColor;
     }
     .ok { color: var(--walk); }
-    .warn { color: var(--station); }
+    .warn { color: var(--warn); }
     .err { color: var(--danger); }
 
     .warn-box {
@@ -140,7 +139,7 @@
     }
     .btn-block { width: 100%; }
 
-    /* Minimal Speed-Run WebXR DOM Overlay HUD */
+    /* Minimal 2.5D Depth Scanner HUD */
     #xr-hud {
       position: fixed;
       inset: 0;
@@ -164,42 +163,28 @@
       background: var(--panel);
       border: 1px solid var(--border);
       border-radius: 10px;
-      padding: 7px 10px;
+      padding: 8px 10px;
       font-size: 11px;
-      line-height: 1.45;
-      min-width: 175px;
+      line-height: 1.48;
+      min-width: 205px;
     }
-    .hud-stats .line-main { color: var(--walk); font-weight: 800; font-size: 12px; }
-    .hud-stats .line-reticle { color: var(--ice); }
-    .hud-stats .line-sync { color: var(--muted); }
+    .line-walk { color: var(--walk); font-weight: 800; font-size: 12px; }
+    .line-depth { color: var(--ice); font-weight: 700; }
+    .line-depth.fallback { color: var(--warn); }
+    .line-sync { color: var(--muted); }
 
     #minimap {
-      width: 92px;
-      height: 92px;
+      width: 96px;
+      height: 96px;
       border-radius: 10px;
       border: 1px solid var(--border);
-      background: rgba(7, 12, 18, 0.84);
+      background: rgba(7, 12, 18, 0.85);
       flex-shrink: 0;
     }
     #minimap.compact { width: 34px; height: 34px; opacity: 0.7; }
 
     .hud-bottom {
       pointer-events: auto;
-      display: flex;
-      flex-direction: column;
-      gap: 7px;
-    }
-    .drawer {
-      display: none;
-      flex-direction: column;
-      gap: 6px;
-      background: rgba(8, 13, 19, 0.88);
-      border: 1px solid var(--border);
-      border-radius: 12px;
-      padding: 8px;
-    }
-    .drawer.open { display: flex; }
-    .strip {
       display: flex;
       gap: 6px;
       justify-content: center;
@@ -211,7 +196,7 @@
       background: var(--panel);
       color: var(--text);
       border-radius: 9px;
-      padding: 10px 11px;
+      padding: 10px 12px;
       font: inherit;
       font-size: 11px;
       font-weight: 800;
@@ -220,34 +205,6 @@
       border-color: var(--ice);
       background: rgba(92, 225, 255, 0.22);
       color: var(--ice);
-    }
-    .pill.selected {
-      border-color: var(--walk);
-      background: rgba(45, 255, 136, 0.24);
-      color: var(--walk);
-    }
-    .pill.selected[data-tool="chair"],
-    .pill.selected[data-tool="couch"],
-    .pill.selected[data-tool="bed"],
-    .pill.selected[data-tool="table"],
-    .pill.selected[data-tool="shelf"] {
-      border-color: var(--station);
-      background: rgba(255, 184, 77, 0.24);
-      color: var(--station);
-    }
-    .pill.selected[data-tool="closet"] {
-      border-color: var(--sector);
-      background: rgba(199, 125, 255, 0.24);
-      color: var(--sector);
-    }
-    .pill.selected[data-tool="oob"] {
-      border-color: var(--ice);
-      background: rgba(92, 225, 255, 0.26);
-      color: var(--ice);
-    }
-    .pill.headroom-btn {
-      border-color: rgba(199, 125, 255, 0.55);
-      color: var(--sector);
     }
     .pill.danger { border-color: rgba(255, 93, 115, 0.6); color: var(--danger); }
 
@@ -286,20 +243,20 @@
 <body>
   <div id="landing">
     <div class="card">
-      <h1>DOOM_SCAN // SPEED-RUN AR</h1>
+      <h1>DOOM_SCAN // 2.5D DEPTH</h1>
       <p class="sub">
-        Walk through every open area as fast as you like — sends tiny delta packets (~200B)
-        and streams glowing <strong>DOOM boundary walls</strong> back into AR live so you see
-        where to carve next.
+        <strong>2.5 Labels:</strong> Walk to carve <strong>WALKABLE (z = 0)</strong> while ARCore
+        <strong>WebXR Depth Sensing</strong> captures real 3D <strong>OOB_HEIGHT</strong> for
+        walls, couches, desks, beds, and floor clutter on a crisp <strong>0.10m</strong> grid.
       </p>
       <div id="xr-status" class="status-pill warn">Checking WebXR ARCore support...</div>
 
       <div id="insecure-help" class="warn-box">
         <strong>WebXR needs a secure origin on Chrome Android.</strong><br />
-        On your Pixel 8a Chrome, enable the local LAN bypass once (no SSL certs needed):
+        Enable Chrome's local LAN bypass once (no SSL certs needed):
         <ol style="margin: 6px 0 6px 18px; padding: 0;">
           <li>Open <code>chrome://flags/#unsafely-treat-insecure-origin-as-secure</code></li>
-          <li>Set to <strong>Enabled</strong> and paste this exact URL:
+          <li>Set to <strong>Enabled</strong> and paste:
             <code id="origin-copy"></code>
           </li>
           <li>Tap <strong>Relaunch</strong>, then reload this page.</li>
@@ -309,78 +266,56 @@
 
       <div class="row">
         <div class="field">
-          Footprint Radius: <strong id="lbl-radius">0.34m</strong>
-          <input id="inp-radius" type="range" min="0.20" max="0.60" step="0.02" value="0.34" />
+          Walk Footprint: <strong id="lbl-radius">0.28m</strong>
+          <input id="inp-radius" type="range" min="0.18" max="0.50" step="0.02" value="0.28" />
         </div>
         <div class="field">
-          Breadcrumb Step: <strong id="lbl-step">0.18m</strong>
-          <input id="inp-step" type="range" min="0.10" max="0.40" step="0.02" value="0.18" />
+          Max Depth Range: <strong id="lbl-range">3.4m</strong>
+          <input id="inp-range" type="range" min="1.5" max="4.5" step="0.1" value="3.4" />
         </div>
       </div>
 
       <div class="row">
-        <a class="btn btn-primary btn-block" href="/preview">Open PC Automap &amp; 3D Ferret / Grapple Sandbox</a>
+        <a class="btn btn-primary btn-block" href="/preview">Open PC 2.5D Heightmap Viewer &amp; Blender Push</a>
       </div>
     </div>
 
     <div class="card">
       <div style="font-size: 12px; color: var(--muted); line-height: 1.6;">
-        <strong style="color: var(--ice);">Speed-Run UX (Minimal Controls):</strong><br />
-        &bull; <span style="color: var(--walk);">JUST WALK</span>: Neon DOOM walls update in AR every ~1.8s as you carve the room.<br />
-        &bull; <span style="color: var(--sector);">HEADROOM</span>: Point up at a ceiling or doorway lintel and tap once to stamp height.<br />
-        &bull; <span style="color: var(--station);">TAG ▸</span>: Optional drawer for chairs, beds, tables, shelves, closets, or reset.
+        <strong style="color: var(--ice);">Scanning Tip for Crisp Z-Heights:</strong><br />
+        &bull; Aim at the floor for 1 second at start so <code>floor_y</code> locks.<br />
+        &bull; Walk your open floor slowly panning slightly left/right over couches, desks, clutter, and walls.<br />
+        &bull; Colored depth dots show real captured heights live: <span style="color:#ffd166;">low</span> &rarr; <span style="color:#ff8c42;">mid</span> &rarr; <span style="color:#5ce1ff;">tall walls</span>.
       </div>
     </div>
   </div>
 
-  <!-- Minimal Speed-Run WebXR DOM Overlay HUD -->
+  <!-- Minimal 4-Button WebXR HUD -->
   <div id="xr-hud">
     <div class="hud-top">
       <div class="hud-stats">
-        <div class="line-main" id="hud-counts">WALK: 0 pts • 0.0m²</div>
-        <div class="line-reticle" id="hud-reticle">Speed-walk to carve DOOM walls</div>
+        <div class="line-walk" id="hud-walk">WALK: 0 pts • 0.0m²</div>
+        <div class="line-depth" id="hud-depth">DEPTH: waiting for ARCore...</div>
         <div class="line-sync" id="hud-sync">Delta sync ready</div>
       </div>
-      <canvas id="minimap" width="92" height="92" title="Tap to collapse/expand"></canvas>
+      <canvas id="minimap" width="96" height="96"></canvas>
     </div>
 
     <div id="toast">Ready</div>
 
     <div class="hud-bottom">
-      <!-- Collapsible optional furniture / utility drawer (hidden by default for clean AR) -->
-      <div class="drawer" id="tag-drawer">
-        <div class="strip" id="tool-strip">
-          <button class="pill selected" data-tool="walk" type="button">WALK</button>
-          <button class="pill" data-tool="chair" type="button">CHAIR</button>
-          <button class="pill" data-tool="couch" type="button">COUCH</button>
-          <button class="pill" data-tool="bed" type="button">BED</button>
-          <button class="pill" data-tool="table" type="button">TABLE</button>
-          <button class="pill" data-tool="shelf" type="button">SHELF</button>
-          <button class="pill" data-tool="closet" type="button">CLOSET</button>
-          <button class="pill" data-tool="oob" type="button">OOB</button>
-        </div>
-        <div class="strip">
-          <button class="pill" id="btn-floor" type="button">SET FLOOR</button>
-          <button class="pill" id="btn-undo" type="button">UNDO</button>
-          <button class="pill danger" id="btn-reset" type="button">RESET</button>
-        </div>
-      </div>
-
-      <!-- Primary 4-button speed-run dock -->
-      <div class="strip">
-        <button class="pill on" id="btn-ar-walls" type="button">AR WALLS: ON</button>
-        <button class="pill headroom-btn" id="btn-headroom" type="button">HEADROOM</button>
-        <button class="pill" id="btn-drawer" type="button">TAG ▸</button>
-        <button class="pill" id="btn-exit" type="button">EXIT</button>
-      </div>
+      <button class="pill on" id="btn-ar-mesh" type="button">AR MESH: ON</button>
+      <button class="pill" id="btn-floor" type="button">SET FLOOR</button>
+      <button class="pill danger" id="btn-reset" type="button">RESET</button>
+      <button class="pill" id="btn-exit" type="button">EXIT</button>
     </div>
   </div>
 
   <script type="importmap">
     {
       "imports": {
-        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
-        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+        "three": "https://cdn.jsdelivr.net/npm/three@0.172.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.172.0/examples/jsm/"
       }
     }
   </script>
@@ -389,42 +324,36 @@
     import * as THREE from 'three';
     import { ARButton } from 'three/addons/webxr/ARButton.js';
 
-    const OOB_THRESHOLD_M = 0.1016; // 4 inches
-    const PRESETS = {
-      chair:  { size: [0.72, 0.72, 0.90], clearance: 0.44, color: 0xffb84d },
-      couch:  { size: [1.95, 0.90, 0.86], clearance: 0.12, color: 0xff9248 },
-      bed:    { size: [1.55, 2.02, 0.65], clearance: 0.26, color: 0xff6bd6 },
-      table:  { size: [1.15, 0.70, 0.74], clearance: 0.68, color: 0xffe066 },
-      shelf:  { size: [0.95, 0.36, 1.80], clearance: 0.06, color: 0x9bf6ff },
-      oob:    { size: [0.55, 0.55, 0.90], clearance: 0.00, color: 0x5ce1ff }
-    };
+    const MIN_OOB_H = 0.10; // ~4 inches
+    const MAX_OOB_H = 2.90;
+    const WALK_STEP_M = 0.14;
+    const DEPTH_INTERVAL_MS = 220;
+    const SYNC_INTERVAL_MS = 1800;
 
     const landing = document.getElementById('landing');
     const xrHud = document.getElementById('xr-hud');
     const xrStatus = document.getElementById('xr-status');
     const insecureHelp = document.getElementById('insecure-help');
     const originCopy = document.getElementById('origin-copy');
-    const hudCounts = document.getElementById('hud-counts');
-    const hudReticle = document.getElementById('hud-reticle');
+    const hudWalk = document.getElementById('hud-walk');
+    const hudDepth = document.getElementById('hud-depth');
     const hudSync = document.getElementById('hud-sync');
     const toastEl = document.getElementById('toast');
-    const tagDrawer = document.getElementById('tag-drawer');
-    const btnDrawer = document.getElementById('btn-drawer');
-    const btnArWalls = document.getElementById('btn-ar-walls');
+    const btnArMesh = document.getElementById('btn-ar-mesh');
     const minimapCanvas = document.getElementById('minimap');
     const minimapCtx = minimapCanvas.getContext('2d');
 
     const inpRadius = document.getElementById('inp-radius');
-    const inpStep = document.getElementById('inp-step');
+    const inpRange = document.getElementById('inp-range');
     let footprintRadius = parseFloat(inpRadius.value);
-    let breadcrumbStep = parseFloat(inpStep.value);
+    let maxDepthRange = parseFloat(inpRange.value);
     inpRadius.addEventListener('input', () => {
       footprintRadius = parseFloat(inpRadius.value);
       document.getElementById('lbl-radius').textContent = `${footprintRadius.toFixed(2)}m`;
     });
-    inpStep.addEventListener('input', () => {
-      breadcrumbStep = parseFloat(inpStep.value);
-      document.getElementById('lbl-step').textContent = `${breadcrumbStep.toFixed(2)}m`;
+    inpRange.addEventListener('input', () => {
+      maxDepthRange = parseFloat(inpRange.value);
+      document.getElementById('lbl-range').textContent = `${maxDepthRange.toFixed(1)}m`;
     });
 
     xrHud.addEventListener('beforexrselect', (ev) => ev.preventDefault());
@@ -435,7 +364,7 @@
       toastEl.textContent = msg;
       toastEl.classList.add('show');
       clearTimeout(toastTimer);
-      toastTimer = setTimeout(() => toastEl.classList.remove('show'), 1900);
+      toastTimer = setTimeout(() => toastEl.classList.remove('show'), 1800);
     }
 
     originCopy.textContent = window.location.origin;
@@ -450,21 +379,21 @@
       xrStatus.className = 'status-pill err';
       insecureHelp.style.display = 'block';
     } else if ('xr' in navigator) {
-      navigator.xr.isSessionSupported('immersive-ar').then((supported) => {
-        xrStatus.textContent = supported
+      navigator.xr.isSessionSupported('immersive-ar').then((ok) => {
+        xrStatus.textContent = ok
           ? 'WebXR ARCore Ready — tap START AR below'
-          : 'No ARCore WebXR on this browser — use PC Sandbox';
-        xrStatus.className = supported ? 'status-pill ok' : 'status-pill warn';
+          : 'No ARCore WebXR on this browser — use PC Viewer';
+        xrStatus.className = ok ? 'status-pill ok' : 'status-pill warn';
       }).catch(() => {
-        xrStatus.textContent = 'WebXR check failed — use PC Sandbox';
+        xrStatus.textContent = 'WebXR check failed — use PC Viewer';
         xrStatus.className = 'status-pill warn';
       });
     } else {
-      xrStatus.textContent = 'Desktop Browser — open PC Automap & 3D Sandbox';
+      xrStatus.textContent = 'Desktop Browser — open PC 2.5D Heightmap Viewer';
       xrStatus.className = 'status-pill warn';
     }
 
-    // Three.js AR Scene
+    // Three.js WebXR Setup (requests cpu-optimized depth-sensing as optional feature)
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.01, 35);
     const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
@@ -476,50 +405,64 @@
 
     const arButton = ARButton.createButton(renderer, {
       requiredFeatures: ['hit-test'],
-      optionalFeatures: ['local-floor', 'dom-overlay'],
+      optionalFeatures: ['depth-sensing', 'local-floor', 'dom-overlay'],
+      depthSensing: {
+        usagePreference: ['cpu-optimized'],
+        dataFormatPreference: ['luminance-alpha', 'float32']
+      },
       domOverlay: { root: xrHud }
     });
     document.body.appendChild(arButton);
 
-    scene.add(new THREE.HemisphereLight(0xdff8ff, 0x223344, 1.2));
-
-    // Reticle ring (only prominent when drawer is open or calibrating)
-    const reticleGroup = new THREE.Group();
-    const reticleRingMat = new THREE.MeshBasicMaterial({ color: 0x2dff88, side: THREE.DoubleSide });
-    reticleGroup.add(
-      new THREE.Mesh(new THREE.RingGeometry(0.06, 0.085, 24).rotateX(-Math.PI / 2), reticleRingMat),
-      new THREE.Mesh(new THREE.CircleGeometry(0.014, 12).rotateX(-Math.PI / 2), reticleRingMat)
-    );
-    reticleGroup.matrixAutoUpdate = false;
-    reticleGroup.visible = false;
-    scene.add(reticleGroup);
-
-    const trailGroup = new THREE.Group();
-    scene.add(trailGroup);
-
-    // Live server-solved DOOM AR feedback group (walls + 4" curb + compound colliders!)
+    // Live AR visualization groups
     const arFeedbackGroup = new THREE.Group();
-    scene.add(arFeedbackGroup);
-    let showArWalls = true;
+    const trailGroup = new THREE.Group();
+    scene.add(arFeedbackGroup, trailGroup);
+    let showArMesh = true;
 
-    const walkableDiscGeo = new THREE.CircleGeometry(0.14, 14).rotateX(-Math.PI / 2);
-    const walkableDiscMat = new THREE.MeshBasicMaterial({
-      color: 0x2dff88,
-      transparent: true,
-      opacity: 0.34,
-      side: THREE.DoubleSide
+    // Live depth point-cloud preview ring buffer (900 height-colored dots in AR!)
+    const MAX_VIS_PTS = 900;
+    const visPositions = new Float32Array(MAX_VIS_PTS * 3);
+    const visColors = new Float32Array(MAX_VIS_PTS * 3);
+    const visGeo = new THREE.BufferGeometry();
+    visGeo.setAttribute('position', new THREE.BufferAttribute(visPositions, 3));
+    visGeo.setAttribute('color', new THREE.BufferAttribute(visColors, 3));
+    visGeo.setDrawRange(0, 0);
+    const visPoints = new THREE.Points(
+      visGeo,
+      new THREE.PointsMaterial({ size: 0.032, vertexColors: true, transparent: true, opacity: 0.85 })
+    );
+    visPoints.frustumCulled = false;
+    scene.add(visPoints);
+    let visCursor = 0;
+    let visCount = 0;
+
+    function heightToRgb(h) {
+      // Low clutter (<0.5m) = warm yellow, mid furniture (0.5-1.3m) = orange, tall walls (>1.3m) = icy cyan
+      if (h < 0.50) return [1.0, 0.84, 0.25];
+      if (h < 1.35) return [1.0, 0.52, 0.22];
+      return [0.36, 0.88, 1.0];
+    }
+
+    function pushVisDepthDot(wx, wy, wz, h) {
+      const idx = visCursor * 3;
+      visPositions[idx] = wx;
+      visPositions[idx + 1] = wy;
+      visPositions[idx + 2] = wz;
+      const [r, g, b] = heightToRgb(h);
+      visColors[idx] = r;
+      visColors[idx + 1] = g;
+      visColors[idx + 2] = b;
+      visCursor = (visCursor + 1) % MAX_VIS_PTS;
+      if (visCount < MAX_VIS_PTS) visCount += 1;
+    }
+
+    const walkDiscGeo = new THREE.CircleGeometry(0.11, 12).rotateX(-Math.PI / 2);
+    const walkDiscMat = new THREE.MeshBasicMaterial({
+      color: 0x2dff88, transparent: true, opacity: 0.30, side: THREE.DoubleSide
     });
-    const arWallLineMat = new THREE.LineBasicMaterial({ color: 0x5ce1ff, transparent: true, opacity: 0.85 });
-    const arCurbLineMat = new THREE.LineBasicMaterial({ color: 0x2dff88, transparent: true, opacity: 0.90 });
-    const arWallCurtainMat = new THREE.MeshBasicMaterial({
-      color: 0x2499cc,
-      transparent: true,
-      opacity: 0.11,
-      side: THREE.DoubleSide,
-      depthWrite: false
-    });
-    const arStationEdgeMat = new THREE.LineBasicMaterial({ color: 0xffb84d });
-    const arSectorEdgeMat = new THREE.LineBasicMaterial({ color: 0xc77dff });
+    const wallLineMat = new THREE.LineBasicMaterial({ color: 0x5ce1ff, transparent: true, opacity: 0.82 });
+    const lowBlockMat = new THREE.LineBasicMaterial({ color: 0xffb84d, transparent: true, opacity: 0.85 });
 
     function disposeGroup(grp) {
       while (grp.children.length) {
@@ -529,156 +472,104 @@
       }
     }
 
-    function rebuildArFeedbackMesh(ar) {
+    function rebuildArOverlay(ar) {
       disposeGroup(arFeedbackGroup);
-      if (!ar || !showArWalls) return;
+      visPoints.visible = showArMesh;
+      if (!ar || !showArMesh) return;
+      const fy = typeof ar.floor_y === 'number' ? ar.floor_y : (floorY ?? 0);
 
-      const fy = typeof ar.floor_y === 'number' ? ar.floor_y : (scanData.floor_y ?? 0);
-      const wallH = Math.min(2.6, ar.oob_height || 2.4);
-      const curbY = fy + OOB_THRESHOLD_M;
-      const topY = fy + wallH;
-
-      // 1. Batched DOOM wall wireframes + translucent icy curtains
+      // Draw actual height-accurate 2.5D boundary walls [x0, z0, x1, z1, h]
       const walls = ar.walls || [];
       if (walls.length > 0) {
-        const linePts = [];
-        const curbPts = [];
-        const triPts = [];
-
-        for (const [x0, z0, x1, z1] of walls) {
-          // Bottom + top + two vertical pillars per merged wall segment
-          linePts.push(x0, fy + 0.01, z0, x1, fy + 0.01, z1);
-          linePts.push(x0, topY, z0, x1, topY, z1);
-          linePts.push(x0, fy + 0.01, z0, x0, topY, z0);
-          linePts.push(x1, fy + 0.01, z1, x1, topY, z1);
-          // 4-inch OOB curb line in DOOM green
-          curbPts.push(x0, curbY, z0, x1, curbY, z1);
-          // Subtle translucent wall curtain (2 triangles)
-          triPts.push(
-            x0, fy, z0,   x1, fy, z1,   x1, topY, z1,
-            x0, fy, z0,   x1, topY, z1, x0, topY, z0
-          );
+        const tallPts = [];
+        const lowPts = [];
+        for (const [x0, z0, x1, z1, h] of walls) {
+          const topY = fy + Math.max(0.15, h);
+          const dst = h < 1.35 ? lowPts : tallPts;
+          dst.push(x0, fy + 0.01, z0, x1, fy + 0.01, z1);
+          dst.push(x0, topY, z0, x1, topY, z1);
+          dst.push(x0, fy + 0.01, z0, x0, topY, z0);
+          dst.push(x1, fy + 0.01, z1, x1, topY, z1);
         }
-
-        const wallGeo = new THREE.BufferGeometry();
-        wallGeo.setAttribute('position', new THREE.Float32BufferAttribute(linePts, 3));
-        arFeedbackGroup.add(new THREE.LineSegments(wallGeo, arWallLineMat));
-
-        const curbGeo = new THREE.BufferGeometry();
-        curbGeo.setAttribute('position', new THREE.Float32BufferAttribute(curbPts, 3));
-        arFeedbackGroup.add(new THREE.LineSegments(curbGeo, arCurbLineMat));
-
-        const curtainGeo = new THREE.BufferGeometry();
-        curtainGeo.setAttribute('position', new THREE.Float32BufferAttribute(triPts, 3));
-        arFeedbackGroup.add(new THREE.Mesh(curtainGeo, arWallCurtainMat));
-      }
-
-      // 2. Compound furniture & height sector ghost wireframes
-      for (const b of (ar.boxes || [])) {
-        const [cx, cy, cz, sx, sy, sz, yaw, label] = b;
-        const edges = new THREE.EdgesGeometry(new THREE.BoxGeometry(sx, sy, sz));
-        const wire = new THREE.LineSegments(
-          edges,
-          label === 'sector' ? arSectorEdgeMat : arStationEdgeMat
-        );
-        wire.position.set(cx, cy, cz);
-        wire.rotation.y = yaw;
-        arFeedbackGroup.add(wire);
+        if (tallPts.length) {
+          const g = new THREE.BufferGeometry();
+          g.setAttribute('position', new THREE.Float32BufferAttribute(tallPts, 3));
+          arFeedbackGroup.add(new THREE.LineSegments(g, wallLineMat));
+        }
+        if (lowPts.length) {
+          const g = new THREE.BufferGeometry();
+          g.setAttribute('position', new THREE.Float32BufferAttribute(lowPts, 3));
+          arFeedbackGroup.add(new THREE.LineSegments(g, lowBlockMat));
+        }
       }
     }
 
-    // Scan & Delta State
-    function freshScanData() {
-      return {
-        schema_version: '1.1',
-        scan_id: 'pixel8a_speedrun',
-        coord_system: 'webxr_y_up',
-        floor_y: null,
-        measured_ceiling_z: null,
-        oob_height_threshold_m: OOB_THRESHOLD_M,
-        walkable: [],
-        oob_marks: [],
-        stations: [],
-        sectors: []
-      };
-    }
-
-    let scanData = freshScanData();
+    // Scanner state
+    let floorY = null;
+    let floorAutoLocked = false;
+    let walkablePts = [];
     let syncedWalkIdx = 0;
-    let pendingFullReset = true;
-    let metadataDirty = false;
-    let activeTool = 'walk';
+    let pendingDepth = [];
+    let totalDepthSent = 0;
+    let pendingReset = true;
     let lastWalkPos = null;
     let currentViewerPos = new THREE.Vector3();
-    let currentViewerYaw = 0;
     let lastReticlePos = new THREE.Vector3();
     let reticleValid = false;
     let hitTestSource = null;
     let hitTestRequested = false;
+    let lastDepthMs = 0;
+    let lastHitDepthMs = 0;
     let sessionStartMs = 0;
     let syncCount = 0;
     let syncing = false;
+    let depthStatusText = 'waiting for ARCore...';
+    let depthUsingCpu = false;
     let lastArFeedback = null;
-    const undoStack = [];
 
-    function extractYaw(quat) {
-      const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(quat);
-      return Math.atan2(-fwd.x, -fwd.z);
-    }
-
-    function updateHudCounts() {
+    function updateHud() {
       const area = lastArFeedback?.stats?.walkable_area_m2;
-      const walls = lastArFeedback?.stats?.wall_segments ?? 0;
-      hudCounts.textContent = area !== undefined
-        ? `WALK: ${scanData.walkable.length} pts • ${area}m² • ${walls} walls`
-        : `WALK: ${scanData.walkable.length} pts | TAGS: ${scanData.stations.length + scanData.sectors.length}`;
-    }
-
-    function addWalkableMarker(x, floorY, z) {
-      const disc = new THREE.Mesh(walkableDiscGeo, walkableDiscMat);
-      disc.position.set(x, floorY + 0.012, z);
-      trailGroup.add(disc);
-      return disc;
+      const lvls = lastArFeedback?.stats?.distinct_height_levels ?? 0;
+      const maxH = lastArFeedback?.stats?.max_measured_height_m ?? 0;
+      hudWalk.textContent = area !== undefined
+        ? `WALK: ${area}m² • ${lvls} Z-lvls (max ${maxH}m)`
+        : `WALK: ${walkablePts.length} pts`;
+      hudDepth.textContent = `DEPTH: ${depthStatusText} • ${totalDepthSent + pendingDepth.length} pts`;
+      hudDepth.classList.toggle('fallback', !depthUsingCpu);
     }
 
     function drawMinimap() {
-      const w = minimapCanvas.width;
-      const h = minimapCanvas.height;
+      const w = minimapCanvas.width, h = minimapCanvas.height;
       minimapCtx.clearRect(0, 0, w, h);
-
-      const pts = scanData.walkable;
-      if (!pts.length && !scanData.stations.length) return;
+      if (!walkablePts.length) return;
 
       let minX = currentViewerPos.x - 1.5, maxX = currentViewerPos.x + 1.5;
       let minZ = currentViewerPos.z - 1.5, maxZ = currentViewerPos.z + 1.5;
-      for (const p of pts) {
-        if (p.x < minX) minX = p.x;
-        if (p.x > maxX) maxX = p.x;
-        if (p.z < minZ) minZ = p.z;
-        if (p.z > maxZ) maxZ = p.z;
+      for (const p of walkablePts) {
+        if (p.x < minX) minX = p.x; if (p.x > maxX) maxX = p.x;
+        if (p.z < minZ) minZ = p.z; if (p.z > maxZ) maxZ = p.z;
       }
-      const span = Math.max(maxX - minX, maxZ - minZ, 3.0) + 1.0;
-      const cx = 0.5 * (minX + maxX);
-      const cz = 0.5 * (minZ + maxZ);
-      const scale = (w - 12) / span;
+      const span = Math.max(maxX - minX, maxZ - minZ, 3.0) + 0.8;
+      const cx = 0.5 * (minX + maxX), cz = 0.5 * (minZ + maxZ);
+      const scale = (w - 10) / span;
       const toX = (x) => w * 0.5 + (x - cx) * scale;
       const toY = (z) => h * 0.5 + (z - cz) * scale;
 
-      minimapCtx.fillStyle = 'rgba(45, 255, 136, 0.32)';
-      for (const p of pts) {
+      minimapCtx.fillStyle = 'rgba(45, 255, 136, 0.36)';
+      for (const p of walkablePts) {
         minimapCtx.beginPath();
         minimapCtx.arc(toX(p.x), toY(p.z), Math.max(2, (p.r || footprintRadius) * scale), 0, Math.PI * 2);
         minimapCtx.fill();
       }
       if (lastArFeedback?.walls) {
-        minimapCtx.strokeStyle = '#5ce1ff';
-        minimapCtx.lineWidth = 1.4;
-        minimapCtx.beginPath();
-        for (const [x0, z0, x1, z1] of lastArFeedback.walls) {
+        for (const [x0, z0, x1, z1, wh] of lastArFeedback.walls) {
+          minimapCtx.strokeStyle = wh < 1.35 ? '#ffb84d' : '#5ce1ff';
+          minimapCtx.lineWidth = 1.4;
+          minimapCtx.beginPath();
           minimapCtx.moveTo(toX(x0), toY(z0));
           minimapCtx.lineTo(toX(x1), toY(z1));
+          minimapCtx.stroke();
         }
-        minimapCtx.stroke();
       }
       minimapCtx.fillStyle = '#ffffff';
       minimapCtx.beginPath();
@@ -686,102 +577,23 @@
       minimapCtx.fill();
     }
 
-    // Minimal Speed-Run Controls
-    btnArWalls.addEventListener('click', () => {
-      showArWalls = !showArWalls;
-      btnArWalls.textContent = showArWalls ? 'AR WALLS: ON' : 'AR WALLS: OFF';
-      btnArWalls.classList.toggle('on', showArWalls);
-      rebuildArFeedbackMesh(lastArFeedback);
-      showToast(showArWalls ? 'Live DOOM AR walls ON' : 'Live DOOM AR walls hidden');
-    });
-
-    btnDrawer.addEventListener('click', () => {
-      const open = tagDrawer.classList.toggle('open');
-      btnDrawer.textContent = open ? 'TAG ▾' : 'TAG ▸';
-      if (!open) {
-        activeTool = 'walk';
-        document.querySelectorAll('#tool-strip .pill').forEach((p) => {
-          p.classList.toggle('selected', p.dataset.tool === 'walk');
-        });
-      }
-    });
-
-    document.getElementById('btn-headroom').addEventListener('click', () => {
-      const baseFloor = scanData.floor_y ?? (currentViewerPos.y - 1.25);
-      if (reticleValid) {
-        const heightM = lastReticlePos.y - baseFloor;
-        if (heightM >= 2.25 && heightM <= 4.5) {
-          scanData.measured_ceiling_z = +heightM.toFixed(2);
-          metadataDirty = true;
-          showToast(`Room ceiling set: ${heightM.toFixed(2)}m`);
-          syncDeltaToServer(true);
-          return;
-        }
-        if (heightM >= 1.20 && heightM < 2.25) {
-          scanData.sectors.push({
-            id: `sector_${scanData.sectors.length + 1}`,
-            class: 'doorway',
-            center: [+lastReticlePos.x.toFixed(3), +lastReticlePos.z.toFixed(3)],
-            size: [0.95, 0.45],
-            floor_z: 0.0,
-            ceiling_z: +heightM.toFixed(2),
-            yaw_rad: +currentViewerYaw.toFixed(3)
-          });
-          undoStack.push({ type: 'sector' });
-          metadataDirty = true;
-          showToast(`Stamped low lintel: ${heightM.toFixed(2)}m`);
-          syncDeltaToServer(true);
-          return;
-        }
-      }
-      // Fallback: stamp a 2.05m doorway/headroom marker right where user stands
-      scanData.sectors.push({
-        id: `sector_${scanData.sectors.length + 1}`,
-        class: 'doorway',
-        center: [+currentViewerPos.x.toFixed(3), +currentViewerPos.z.toFixed(3)],
-        size: [0.95, 0.45],
-        floor_z: 0.0,
-        ceiling_z: 2.05,
-        yaw_rad: +currentViewerYaw.toFixed(3)
-      });
-      undoStack.push({ type: 'sector' });
-      metadataDirty = true;
-      showToast('Stamped 2.05m doorway headroom here');
-      syncDeltaToServer(true);
-    });
-
-    document.getElementById('tool-strip').addEventListener('click', (e) => {
-      const btn = e.target.closest('[data-tool]');
-      if (!btn) return;
-      activeTool = btn.dataset.tool;
-      document.querySelectorAll('#tool-strip .pill').forEach((p) => p.classList.remove('selected'));
-      btn.classList.add('selected');
-      showToast(activeTool === 'walk'
-        ? 'Speed-walk mode active'
-        : `Tap surface to place ${activeTool.toUpperCase()}`);
+    // Minimal 4-Button Actions
+    btnArMesh.addEventListener('click', () => {
+      showArMesh = !showArMesh;
+      btnArMesh.textContent = showArMesh ? 'AR MESH: ON' : 'AR MESH: OFF';
+      btnArMesh.classList.toggle('on', showArMesh);
+      rebuildArOverlay(lastArFeedback);
     });
 
     document.getElementById('btn-floor').addEventListener('click', () => {
       if (!reticleValid) {
-        showToast('Aim at floor until reticle locks');
+        showToast('Aim at floor first');
         return;
       }
-      scanData.floor_y = +lastReticlePos.y.toFixed(3);
-      metadataDirty = true;
-      showToast(`Floor Y = ${scanData.floor_y.toFixed(2)}m`);
-      syncDeltaToServer(true);
-    });
-
-    document.getElementById('btn-undo').addEventListener('click', () => {
-      const last = undoStack.pop();
-      if (!last) { showToast('Nothing to undo'); return; }
-      if (last.type === 'station') scanData.stations.pop();
-      else if (last.type === 'oob') scanData.oob_marks.pop();
-      else if (last.type === 'sector') scanData.sectors.pop();
-      metadataDirty = true;
-      updateHudCounts();
-      syncDeltaToServer(true);
-      showToast(`Undid ${last.type}`);
+      floorY = +lastReticlePos.y.toFixed(3);
+      floorAutoLocked = true;
+      showToast(`Floor locked: Y=${floorY.toFixed(2)}m`);
+      syncDelta(true);
     });
 
     let resetArmed = false;
@@ -793,18 +605,23 @@
         return;
       }
       resetArmed = false;
-      scanData = freshScanData();
+      floorY = null;
+      floorAutoLocked = false;
+      walkablePts = [];
       syncedWalkIdx = 0;
-      pendingFullReset = true;
-      metadataDirty = true;
+      pendingDepth = [];
+      totalDepthSent = 0;
+      pendingReset = true;
       lastWalkPos = null;
-      undoStack.length = 0;
       lastArFeedback = null;
+      visCursor = 0;
+      visCount = 0;
+      visGeo.setDrawRange(0, 0);
       while (trailGroup.children.length) trailGroup.remove(trailGroup.children[0]);
       disposeGroup(arFeedbackGroup);
-      updateHudCounts();
+      updateHud();
       drawMinimap();
-      syncDeltaToServer(true);
+      syncDelta(true);
       showToast('Scan wiped');
     });
 
@@ -813,122 +630,58 @@
       if (session) session.end();
     });
 
-    // XR Tap Controller (disabled in pure WALK speed-run mode unless drawer tool picked!)
-    const controller = renderer.xr.getController(0);
-    controller.addEventListener('select', () => {
-      if (!reticleValid || activeTool === 'walk') return;
-      const p = lastReticlePos.clone();
-      const baseFloor = scanData.floor_y ?? p.y;
-
-      if (activeTool === 'closet') {
-        scanData.sectors.push({
-          id: `sector_${scanData.sectors.length + 1}`,
-          class: 'closet',
-          center: [+p.x.toFixed(3), +p.z.toFixed(3)],
-          size: [1.40, 0.85],
-          floor_z: 0.0,
-          ceiling_z: 2.05,
-          shelf_z: 1.72,
-          rod_z: 1.58,
-          yaw_rad: +currentViewerYaw.toFixed(3)
-        });
-        undoStack.push({ type: 'sector' });
-        metadataDirty = true;
-        showToast(`Placed CLOSET #${scanData.sectors.length}`);
-        syncDeltaToServer(true);
-        return;
-      }
-
-      const preset = PRESETS[activeTool];
-      if (!preset) return;
-      if (activeTool === 'oob') {
-        scanData.oob_marks.push({
-          id: `oob_${scanData.oob_marks.length + 1}`,
-          class: 'clutter',
-          center: [+p.x.toFixed(3), +p.z.toFixed(3)],
-          y: +p.y.toFixed(3),
-          size: preset.size,
-          yaw_rad: +currentViewerYaw.toFixed(3)
-        });
-        undoStack.push({ type: 'oob' });
-        showToast(`Tagged OOB #${scanData.oob_marks.length}`);
-      } else {
-        scanData.stations.push({
-          id: `station_${scanData.stations.length + 1}`,
-          class: activeTool,
-          center: [+p.x.toFixed(3), +p.z.toFixed(3)],
-          y: +baseFloor.toFixed(3),
-          size: preset.size,
-          clearance_bottom: preset.clearance,
-          yaw_rad: +currentViewerYaw.toFixed(3)
-        });
-        undoStack.push({ type: 'station' });
-        showToast(`Placed ${activeTool.toUpperCase()} #${scanData.stations.length}`);
-      }
-      metadataDirty = true;
-      updateHudCounts();
-      syncDeltaToServer(true);
-    });
-    scene.add(controller);
-
-    // Ultra-lightweight Delta Sync + Live AR Wireframe Feedback
-    async function syncDeltaToServer(force = false) {
+    // Delta Sync (walkable_append + depth_append -> live 2.5D AR overlay back!)
+    async function syncDelta(force = false) {
       if (syncing) return;
-      const newWalk = scanData.walkable.slice(syncedWalkIdx);
-      if (!force && newWalk.length === 0 && !metadataDirty && !pendingFullReset) return;
+      const newWalk = walkablePts.slice(syncedWalkIdx);
+      const batchDepth = pendingDepth.splice(0, 1200);
+      if (!force && newWalk.length === 0 && batchDepth.length === 0 && !pendingReset) return;
 
       syncing = true;
       const t0 = performance.now();
       const delta = {
-        scan_id: scanData.scan_id,
-        floor_y: scanData.floor_y ?? 0.0,
-        walkable_append: newWalk
+        scan_id: 'pixel8a_depth25d',
+        floor_y: floorY ?? 0.0,
+        walkable_append: newWalk,
+        depth_append: batchDepth
       };
-      if (scanData.measured_ceiling_z !== null) {
-        delta.measured_ceiling_z = scanData.measured_ceiling_z;
-      }
-      if (pendingFullReset) {
-        delta.reset = true;
-        delta.stations = scanData.stations;
-        delta.oob_marks = scanData.oob_marks;
-        delta.sectors = scanData.sectors;
-      } else if (metadataDirty) {
-        delta.stations = scanData.stations;
-        delta.oob_marks = scanData.oob_marks;
-        delta.sectors = scanData.sectors;
-      }
+      if (pendingReset) delta.reset = true;
 
-      const payloadStr = JSON.stringify(delta);
-      const sentUpTo = syncedWalkIdx + newWalk.length;
+      const bodyStr = JSON.stringify(delta);
+      const nextWalkIdx = syncedWalkIdx + newWalk.length;
       try {
         const res = await fetch('/api/scan/delta', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: payloadStr
+          body: bodyStr
         });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const body = await res.json();
-        syncedWalkIdx = sentUpTo;
-        pendingFullReset = false;
-        metadataDirty = false;
+        syncedWalkIdx = nextWalkIdx;
+        totalDepthSent += batchDepth.length;
+        pendingReset = false;
         syncCount += 1;
         const ms = Math.round(performance.now() - t0);
-        hudSync.textContent = `Δ #${syncCount} • ${payloadStr.length}B up • ${ms}ms`;
-
+        const kb = (bodyStr.length / 1024).toFixed(1);
+        hudSync.textContent = `Δ #${syncCount} • ${kb}KB • ${ms}ms`;
         if (body.ar) {
           lastArFeedback = body.ar;
-          rebuildArFeedbackMesh(body.ar);
-          updateHudCounts();
+          rebuildArOverlay(body.ar);
+          updateHud();
           drawMinimap();
         }
       } catch (err) {
+        // Re-queue unsent depth points on transient Wi-Fi drop
+        if (batchDepth.length && pendingDepth.length < 3000) {
+          pendingDepth.unshift(...batchDepth);
+        }
         hudSync.textContent = `Sync err: ${err.message}`;
       } finally {
         syncing = false;
       }
     }
 
-    setInterval(() => syncDeltaToServer(false), 1800);
+    setInterval(() => syncDelta(false), SYNC_INTERVAL_MS);
 
     renderer.xr.addEventListener('sessionstart', () => {
       landing.style.display = 'none';
@@ -936,17 +689,26 @@
       sessionStartMs = performance.now();
       hitTestSource = null;
       hitTestRequested = false;
-      showToast('Speed-walk room — DOOM walls appear live!');
 
       const session = renderer.xr.getSession();
+      if (session?.depthUsage === 'cpu-optimized') {
+        depthUsingCpu = true;
+        depthStatusText = 'CPU LIVE';
+        showToast('ARCore Depth Active — walk & pan over furniture');
+      } else {
+        depthUsingCpu = false;
+        depthStatusText = `HIT-TEST (${session?.depthUsage || 'no-depth'})`;
+        showToast('ARCore hit-test mode — walk & pan over obstacles');
+      }
+      updateHud();
+
       session.addEventListener('end', () => {
         hitTestSource = null;
         hitTestRequested = false;
         reticleValid = false;
-        reticleGroup.visible = false;
         xrHud.classList.remove('active');
         landing.style.display = 'block';
-        syncDeltaToServer(true);
+        syncDelta(true);
       });
     });
 
@@ -956,10 +718,13 @@
       renderer.setSize(window.innerWidth, window.innerHeight);
     });
 
+    // Main XR Frame Loop
     const tmpPos = new THREE.Vector3();
     const tmpQuat = new THREE.Quaternion();
     const tmpScale = new THREE.Vector3();
     const tmpNormal = new THREE.Vector3();
+    const viewMat = new THREE.Matrix4();
+    const tmpPt = new THREE.Vector3();
 
     renderer.setAnimationLoop((timestamp, frame) => {
       if (frame) {
@@ -979,62 +744,118 @@
         if (viewerPose) {
           const t = viewerPose.transform;
           currentViewerPos.set(t.position.x, t.position.y, t.position.z);
-          tmpQuat.set(t.orientation.x, t.orientation.y, t.orientation.z, t.orientation.w);
-          currentViewerYaw = extractYaw(tmpQuat);
 
+          // 1. Log WALKABLE breadcrumb every WALK_STEP_M
           const dist = lastWalkPos
             ? Math.hypot(currentViewerPos.x - lastWalkPos.x, currentViewerPos.z - lastWalkPos.z)
             : 999;
 
-          if (dist >= breadcrumbStep) {
-            const floorEst = scanData.floor_y ?? (currentViewerPos.y - 1.25);
-            scanData.walkable.push({
+          if (dist >= WALK_STEP_M) {
+            const estFloor = floorY ?? (currentViewerPos.y - 1.25);
+            walkablePts.push({
               x: +currentViewerPos.x.toFixed(3),
               z: +currentViewerPos.z.toFixed(3),
-              y: +floorEst.toFixed(3),
               r: +footprintRadius.toFixed(2),
-              t: +((performance.now() - sessionStartMs) / 1000).toFixed(2),
-              source: 'phone'
+              t: +((timestamp - sessionStartMs) / 1000).toFixed(2)
             });
             lastWalkPos = currentViewerPos.clone();
-            addWalkableMarker(currentViewerPos.x, floorEst, currentViewerPos.z);
-            updateHudCounts();
+            const disc = new THREE.Mesh(walkDiscGeo, walkDiscMat);
+            disc.position.set(currentViewerPos.x, estFloor + 0.01, currentViewerPos.z);
+            trailGroup.add(disc);
+            updateHud();
             drawMinimap();
+          }
+
+          // 2. Sample WebXR CPU Depth Sensing (~20x15 sparse grid every 220ms)
+          if (
+            depthUsingCpu &&
+            viewerPose.views.length > 0 &&
+            timestamp - lastDepthMs >= DEPTH_INTERVAL_MS
+          ) {
+            lastDepthMs = timestamp;
+            try {
+              const view = viewerPose.views[0];
+              const depthInfo = frame.getDepthInformation(view);
+              if (depthInfo) {
+                depthStatusText = `CPU ${depthInfo.width}x${depthInfo.height}`;
+                const P = view.projectionMatrix;
+                viewMat.fromArray(view.transform.matrix);
+                const baseFloor = floorY ?? (currentViewerPos.y - 1.25);
+                const COLS = 20;
+                const ROWS = 15;
+                let added = 0;
+
+                for (let r = 0; r < ROWS; r++) {
+                  const v = 0.08 + (r / (ROWS - 1)) * 0.84;
+                  const ndcY = 1.0 - 2.0 * v;
+                  for (let c = 0; c < COLS; c++) {
+                    const u = 0.06 + (c / (COLS - 1)) * 0.88;
+                    const d = depthInfo.getDepthInMeters(u, v);
+                    if (!d || d < 0.25 || d > maxDepthRange) continue;
+
+                    const ndcX = 2.0 * u - 1.0;
+                    const cx = ((ndcX + P[8]) / P[0]) * d;
+                    const cy = ((ndcY + P[9]) / P[5]) * d;
+                    const cz = -d;
+
+                    tmpPt.set(cx, cy, cz).applyMatrix4(viewMat);
+                    const h = tmpPt.y - baseFloor;
+                    if (h >= MIN_OOB_H && h <= MAX_OOB_H) {
+                      pendingDepth.push([+tmpPt.x.toFixed(2), +tmpPt.z.toFixed(2), +h.toFixed(2)]);
+                      if ((r + c) % 2 === 0) pushVisDepthDot(tmpPt.x, tmpPt.y, tmpPt.z, h);
+                      added += 1;
+                    }
+                  }
+                }
+                if (added > 0) {
+                  visGeo.attributes.position.needsUpdate = true;
+                  visGeo.attributes.color.needsUpdate = true;
+                  visGeo.setDrawRange(0, visCount);
+                  if (pendingDepth.length > 4000) pendingDepth.splice(0, pendingDepth.length - 4000);
+                  updateHud();
+                }
+              }
+            } catch (e) {
+              // Gracefully fall back to hit-test if runtime rejects getDepthInformation
+              depthUsingCpu = false;
+              depthStatusText = 'HIT-TEST FALLBACK';
+              updateHud();
+            }
           }
         }
 
+        // 3. Hit-test for accurate floor_y calibration + fallback Z sampling
         if (hitTestSource && refSpace) {
           const hits = frame.getHitTestResults(hitTestSource);
           if (hits.length > 0) {
             const pose = hits[0].getPose(refSpace);
             if (pose) {
-              reticleGroup.matrix.fromArray(pose.transform.matrix);
-              reticleGroup.matrix.decompose(tmpPos, tmpQuat, tmpScale);
+              const m = new THREE.Matrix4().fromArray(pose.transform.matrix);
+              m.decompose(tmpPos, tmpQuat, tmpScale);
               lastReticlePos.copy(tmpPos);
               reticleValid = true;
-              // Hide reticle during pure speed-walk unless drawer is open, reducing visual noise
-              reticleGroup.visible = tagDrawer.classList.contains('open') || activeTool !== 'walk';
 
               tmpNormal.set(0, 1, 0).applyQuaternion(tmpQuat);
-              const isHorizontalFloor = tmpNormal.y > 0.85;
-              if (isHorizontalFloor && (scanData.floor_y === null || tmpPos.y < scanData.floor_y - 0.04)) {
-                scanData.floor_y = +tmpPos.y.toFixed(3);
-                metadataDirty = true;
+              const isHorizontal = tmpNormal.y > 0.88;
+              if (!floorAutoLocked && isHorizontal && (floorY === null || tmpPos.y < floorY - 0.03)) {
+                floorY = +tmpPos.y.toFixed(3);
               }
 
-              const elevM = scanData.floor_y !== null ? (tmpPos.y - scanData.floor_y) : 0;
-              const elevIn = elevM / 0.0254;
-              const isHigh = elevM >= 1.4;
-              const isOob = elevM >= OOB_THRESHOLD_M;
-              reticleRingMat.color.setHex(isHigh ? 0xc77dff : (isOob ? 0x5ce1ff : 0x2dff88));
-              hudReticle.textContent = isHigh
-                ? `Headroom ${elevM.toFixed(2)}m — tap HEADROOM to stamp`
-                : (isOob
-                  ? `Surface +${elevIn.toFixed(1)}" (>=4" OOB)`
-                  : `Floor +${Math.max(0, elevIn).toFixed(1)}" • Speed-walk open space`);
+              // Passive hit-test Z capture (especially helpful if CPU depth isn't supported)
+              if (!depthUsingCpu && floorY !== null && timestamp - lastHitDepthMs >= 110) {
+                const h = tmpPos.y - floorY;
+                if (h >= MIN_OOB_H && h <= MAX_OOB_H) {
+                  lastHitDepthMs = timestamp;
+                  pendingDepth.push([+tmpPos.x.toFixed(2), +tmpPos.z.toFixed(2), +h.toFixed(2)]);
+                  pushVisDepthDot(tmpPos.x, tmpPos.y, tmpPos.z, h);
+                  visGeo.attributes.position.needsUpdate = true;
+                  visGeo.attributes.color.needsUpdate = true;
+                  visGeo.setDrawRange(0, visCount);
+                  updateHud();
+                }
+              }
             }
           } else {
-            reticleGroup.visible = false;
             reticleValid = false;
           }
         }

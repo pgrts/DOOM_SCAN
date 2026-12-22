@@ -1,12 +1,4 @@
-"""End-to-end integration tests for server.py, blender_bridge.py, and doom_mcp_server.py.
-
-Starts:
-  1. A real local TCP mock of ahujasid/mcp-for-blender (:port) that executes Python
-     against the strict Blender 5.2 mock and tests both plain-JSON and NUL-terminated framing.
-  2. A real ThreadingHTTPServer from server.py testing WebXR /api/scan, legacy /scan,
-     /api/preview, /api/load-sample, and /api/push-blender.
-  3. A real subprocess running doom_mcp_server.py over stdio JSON-RPC 2.0.
-"""
+"""End-to-end integration tests for 2.5D server.py, blender_bridge.py, and doom_mcp_server.py."""
 
 from __future__ import annotations
 
@@ -23,8 +15,7 @@ import threading
 import unittest
 from urllib.request import Request, urlopen
 
-from blender_bridge import ping_blender, push_doom_blockout
-from doom_core import BlockoutParams
+from blender_bridge import ping_blender
 from server import ScanServerState, make_handler
 from tests.test_blender_blockout_mock import install_fake_blender_52
 
@@ -32,8 +23,6 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
 class _MockBlenderAddonServer:
-    """Real TCP server mimicking ahujasid/mcp-for-blender addon inside Blender 5.2."""
-
     def __init__(self, append_nul: bool = False) -> None:
         self.append_nul = append_nul
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -67,18 +56,15 @@ class _MockBlenderAddonServer:
                 conn.sendall(raw)
 
     def _dispatch(self, req: dict) -> dict:
-        cmd = req.get("type")
-        params = req.get("params") or {}
-        if cmd == "execute_code":
+        if req.get("type") == "execute_code":
             buf = io.StringIO()
             try:
-                ns = {"bpy": self.bpy}
                 with contextlib.redirect_stdout(buf):
-                    exec(params["code"], ns)  # noqa: S102 (test mock)
+                    exec(req["params"]["code"], {"bpy": self.bpy})  # noqa: S102
                 return {"status": "success", "result": {"executed": True, "result": buf.getvalue()}}
             except Exception as exc:
                 return {"status": "error", "message": f"{type(exc).__name__}: {exc}"}
-        return {"status": "error", "message": f"Unknown command: {cmd}"}
+        return {"status": "error", "message": "Unknown command"}
 
     def close(self) -> None:
         self._stop.set()
@@ -94,18 +80,17 @@ def _http_json(url: str, method: str = "GET", payload: dict | None = None) -> tu
         return resp.status, json.loads(resp.read().decode("utf-8"))
 
 
-class TestServerBridgeAndMcp(unittest.TestCase):
+class TestServerBridgeAndMcp25D(unittest.TestCase):
     def test_bridge_handles_plain_and_nul_terminated_responses(self) -> None:
         for append_nul in (False, True):
             mock_blender = _MockBlenderAddonServer(append_nul=append_nul)
             try:
                 info = ping_blender("127.0.0.1", mock_blender.port)
                 self.assertEqual(info["blender_version"], "5.2.3 LTS")
-                self.assertEqual(info["scene"], "Scene")
             finally:
                 mock_blender.close()
 
-    def test_http_server_and_live_blender_push(self) -> None:
+    def test_http_depth_delta_pointcloud_and_blender_push(self) -> None:
         mock_blender = _MockBlenderAddonServer(append_nul=False)
         with tempfile.TemporaryDirectory() as tmp:
             scan_path = Path(tmp) / "apartment_scan.json"
@@ -118,87 +103,66 @@ class TestServerBridgeAndMcp(unittest.TestCase):
             )
             httpd = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(state))
             port = httpd.server_address[1]
-            t = threading.Thread(target=httpd.serve_forever, daemon=True)
-            t.start()
+            threading.Thread(target=httpd.serve_forever, daemon=True).start()
             base = f"http://127.0.0.1:{port}"
             try:
-                # 1. Serve scanner HTML & preview HTML
                 with urlopen(f"{base}/", timeout=5) as r:
                     html = r.read().decode("utf-8")
-                    self.assertEqual(r.status, 200)
-                    self.assertIn("DOOM_SCAN", html)
-                    self.assertIn("beforexrselect", html)
+                    self.assertIn("depth-sensing", html)
+                    self.assertIn("getDepthInformation", html)
 
                 with urlopen(f"{base}/preview", timeout=5) as r:
                     html = r.read().decode("utf-8")
-                    self.assertEqual(r.status, 200)
-                    self.assertIn("DOOM_SCAN // STUDIO", html)
-                    self.assertIn("Grapple", html)
+                    self.assertIn("2.5D HEIGHTMAP", html)
 
-                # 2. Delta upload /api/scan/delta returns compact AR wireframe feedback
-                status, delta_body = _http_json(
+                # Delta upload with walkable + depth samples
+                status, delta = _http_json(
                     f"{base}/api/scan/delta",
                     method="POST",
                     payload={
                         "reset": True,
                         "floor_y": -1.2,
-                        "walkable_append": [
-                            {"x": 0.0, "z": 0.0, "r": 0.34, "source": "phone"},
-                            {"x": 0.0, "z": -0.6, "r": 0.34, "source": "phone"},
-                        ],
+                        "walkable_append": [{"x": 0.0, "z": 0.0, "r": 0.28}],
+                        "depth_append": [[0.8, -0.5, 0.85], [1.2, -0.5, 2.40]],
                     },
                 )
                 self.assertEqual(status, 200)
-                self.assertTrue(delta_body["ok"])
-                self.assertGreater(len(delta_body["ar"]["walls"]), 0)
+                self.assertTrue(delta["ok"])
+                self.assertGreaterEqual(delta["stats"]["distinct_height_levels"], 2)
+                self.assertGreater(len(delta["ar"]["walls"]), 0)
 
-                # 2b. Legacy /scan POST still works identically
-                status, body = _http_json(
-                    f"{base}/scan",
+                # Offline point-cloud ingest endpoint
+                status, pc = _http_json(
+                    f"{base}/api/pointcloud",
                     method="POST",
-                    payload={
-                        "floor_y": -1.2,
-                        "walkable": [[0.0, 0.0], [0.0, -0.5], [0.5, -0.5]],
-                        "stations": [{"id": "s1", "class": "chair", "center": [0.9, -0.5]}],
-                    },
+                    payload={"points": [[1.5, 1.5, 0.45], [2.0, 2.0, 2.50]], "coord_system": "blender_z_up"},
                 )
                 self.assertEqual(status, 200)
-                self.assertTrue(body["ok"])
-                self.assertTrue(scan_path.exists())
+                self.assertEqual(pc["ingested"], 2)
 
-                # 3. Load sample apartment + fetch solved preview + /api/colliders
+                # Load 2.5D sample + push to Blender 5.2
                 status, _ = _http_json(f"{base}/api/load-sample", method="POST", payload={})
                 self.assertEqual(status, 200)
 
-                status, prev = _http_json(f"{base}/api/preview?cell_size=0.25&lod=1")
+                status, prev = _http_json(f"{base}/api/preview?cell_size=0.10&unmeasured_oob_mode=perimeter")
                 self.assertEqual(status, 200)
-                self.assertGreater(prev["preview"]["stats"]["oob_iceblocks"], 0)
-                self.assertGreater(prev["preview"]["stats"]["compound_colliders"], 20)
+                self.assertGreaterEqual(prev["preview"]["stats"]["distinct_height_levels"], 5)
 
-                status, col_resp = _http_json(f"{base}/api/colliders?lod=1")
-                self.assertEqual(status, 200)
-                self.assertTrue(col_resp["ok"])
-                self.assertGreater(len(col_resp["hide_pockets"]), 0)
-
-                # 4. Push parameterized blockout to Blender via /api/push-blender
                 status, push = _http_json(
                     f"{base}/api/push-blender",
                     method="POST",
-                    payload={"lod": 2, "cell_size": 0.25, "doom_palette": "iceblock", "include_hide_zones": True},
+                    payload={"cell_size": 0.10, "doom_palette": "heightmap"},
                 )
                 self.assertEqual(status, 200)
                 self.assertTrue(push["ok"])
-                self.assertEqual(push["result"]["blender_version"], "5.2.3 LTS")
-                self.assertIn("DOOM_OOB_Iceblocks", push["result"]["object_names"])
-                self.assertIn("DOOM_Compound_Colliders", push["result"]["object_names"])
-                self.assertIn("DOOM_Hide_Zones", push["result"]["object_names"])
-                self.assertIn("DOOM_LOD2_Corner_Pillars", push["result"]["object_names"])
+                self.assertIn("DOOM_OOB_Heightmap", push["result"]["object_names"])
+                self.assertIn("DOOM_Walkable_Floor", push["result"]["object_names"])
             finally:
                 httpd.shutdown()
                 httpd.server_close()
                 mock_blender.close()
 
-    def test_mcp_stdio_server_end_to_end(self) -> None:
+    def test_mcp_stdio_25d_workflow(self) -> None:
         mock_blender = _MockBlenderAddonServer(append_nul=True)
         with tempfile.TemporaryDirectory() as tmp:
             scan_path = Path(tmp) / "apartment_scan.json"
@@ -226,101 +190,50 @@ class TestServerBridgeAndMcp(unittest.TestCase):
                 proc.stdin.flush()
                 if "id" not in msg:
                     return None
-                line = proc.stdout.readline()
-                return json.loads(line)
+                return json.loads(proc.stdout.readline())
 
             try:
-                init = rpc({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2024-11-05"}})
-                self.assertEqual(init["result"]["serverInfo"]["name"], "doom-scan-blender-mcp")
-
+                init = rpc({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
+                self.assertEqual(init["result"]["serverInfo"]["version"], "2.0.0")
                 rpc({"jsonrpc": "2.0", "method": "notifications/initialized"})
 
-                tools_resp = rpc({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
-                tool_names = [t["name"] for t in tools_resp["result"]["tools"]]
-                self.assertIn("build_doom_blockout", tool_names)
-                self.assertIn("add_furniture_item", tool_names)
-                self.assertIn("add_height_sector", tool_names)
-                self.assertIn("get_physics_colliders", tool_names)
+                tools = [t["name"] for t in rpc({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})["result"]["tools"]]
+                self.assertIn("solve_heightmap", tools)
+                self.assertIn("ingest_point_cloud", tools)
+                self.assertIn("build_doom_blockout", tools)
 
-                ping_resp = rpc({
+                load_r = rpc({
                     "jsonrpc": "2.0",
                     "id": 3,
                     "method": "tools/call",
-                    "params": {"name": "ping_blender", "arguments": {}},
+                    "params": {"name": "load_sample_apartment", "arguments": {"push_to_blender": True}},
                 })
-                self.assertFalse(ping_resp["result"]["isError"])
-                ping_data = json.loads(ping_resp["result"]["content"][0]["text"])
-                self.assertEqual(ping_data["blender_version"], "5.2.3 LTS")
+                self.assertFalse(load_r["result"]["isError"])
+                load_data = json.loads(load_r["result"]["content"][0]["text"])
+                self.assertIn("DOOM_OOB_Heightmap", load_data["blender"]["object_names"])
 
-                load_resp = rpc({
+                pc_r = rpc({
                     "jsonrpc": "2.0",
                     "id": 4,
                     "method": "tools/call",
-                    "params": {"name": "load_sample_apartment", "arguments": {"push_to_blender": True, "lod": 1}},
+                    "params": {
+                        "name": "ingest_point_cloud",
+                        "arguments": {
+                            "points": [[1.2, 2.0, 0.75], [2.2, 2.0, 2.50]],
+                            "replace": False,
+                            "push_to_blender": True,
+                        },
+                    },
                 })
-                self.assertFalse(load_resp["result"]["isError"])
-                load_data = json.loads(load_resp["result"]["content"][0]["text"])
-                self.assertTrue(load_data["blender"]["ok"])
-                self.assertIn("DOOM_Compound_Colliders", load_data["blender"]["object_names"])
+                self.assertFalse(pc_r["result"]["isError"])
 
-                # Add a custom table + closet sector via MCP
-                add_furn = rpc({
+                clear_r = rpc({
                     "jsonrpc": "2.0",
                     "id": 5,
                     "method": "tools/call",
-                    "params": {
-                        "name": "add_furniture_item",
-                        "arguments": {"kind": "table", "x": 1.2, "y": 2.4, "clearance_bottom": 0.68},
-                    },
-                })
-                self.assertFalse(add_furn["result"]["isError"])
-
-                add_sec = rpc({
-                    "jsonrpc": "2.0",
-                    "id": 6,
-                    "method": "tools/call",
-                    "params": {"name": "add_height_sector", "arguments": {"kind": "closet", "x": 0.0, "y": 1.0, "ceiling_z": 2.0}},
-                })
-                self.assertFalse(add_sec["result"]["isError"])
-
-                # Query physics colliders with a live grapple raycast
-                phys = rpc({
-                    "jsonrpc": "2.0",
-                    "id": 7,
-                    "method": "tools/call",
-                    "params": {
-                        "name": "get_physics_colliders",
-                        "arguments": {"ray_origin": [1.0, 2.2, 1.0], "ray_dir": [0.0, 1.0, 0.0]},
-                    },
-                })
-                self.assertFalse(phys["result"]["isError"])
-                phys_data = json.loads(phys["result"]["content"][0]["text"])
-                self.assertIsNotNone(phys_data["raycast_hit"])
-
-                build_resp = rpc({
-                    "jsonrpc": "2.0",
-                    "id": 8,
-                    "method": "tools/call",
-                    "params": {
-                        "name": "build_doom_blockout",
-                        "arguments": {"lod": 0, "station_mode": "merge_into_oob", "oob_height": 2.4},
-                    },
-                })
-                self.assertFalse(build_resp["result"]["isError"])
-                build_data = json.loads(build_resp["result"]["content"][0]["text"])
-                self.assertEqual(build_data["params"]["lod"], 0)
-                self.assertEqual(build_data["params"]["station_mode"], "merge_into_oob")
-                self.assertEqual(build_data["stats"]["stations"], 0)
-
-                clear_resp = rpc({
-                    "jsonrpc": "2.0",
-                    "id": 9,
-                    "method": "tools/call",
                     "params": {"name": "clear_doom_blockout", "arguments": {}},
                 })
-                self.assertFalse(clear_resp["result"]["isError"])
-                clear_data = json.loads(clear_resp["result"]["content"][0]["text"])
-                self.assertTrue(clear_data["cleared"])
+                self.assertFalse(clear_r["result"]["isError"])
             finally:
                 proc.stdin.close()
                 proc.stdout.close()

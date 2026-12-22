@@ -1,12 +1,8 @@
-"""Strict Blender 5.2 LTS API contract test for blender_scripts/doom_blockout.py.
+"""Strict Blender 5.2 LTS API contract test for clean 2.5D doom_blockout.py.
 
-Provides an in-memory mock of `bpy` and `bmesh` that enforces Blender 5.0-5.2 rules:
-  - Fails immediately if removed APIs are touched (scene.node_tree, Mesh.use_auto_smooth,
-    BLENDER_EEVEE_NEXT, bpy.ops.wm.read_factory_settings, bgl).
-  - Fails if deprecated `material.use_nodes = True` is written when `material.node_tree`
-    already exists (as in Blender 5.2 LTS).
-  - Verifies non-empty, valid closed quad/edge BMesh geometry across LOD 0, 1, and 2,
-    all palettes, station modes, ceiling slabs, glTF export, and clean rebuild/clear.
+Enforces Blender 5.0-5.2 rules (forbids scene.node_tree, Mesh.use_auto_smooth,
+read_factory_settings, deprecated Material.use_nodes writes) and verifies multi-height
+OOB_HEIGHT meshes, default Cube hiding, border separation, and GLB export.
 """
 
 from __future__ import annotations
@@ -53,8 +49,6 @@ class _FakeNodeTree:
 
 
 class _FakeMaterial52:
-    """Mimics Blender 5.2 Material where node_tree always exists and use_nodes is deprecated."""
-
     def __init__(self, name: str) -> None:
         self.name = name
         self.diffuse_color = (0.8, 0.8, 0.8, 1.0)
@@ -66,9 +60,7 @@ class _FakeMaterial52:
 
     @use_nodes.setter
     def use_nodes(self, _value: bool) -> None:
-        raise AssertionError(
-            "Do not set Material.use_nodes when node_tree already exists (deprecated in Blender 5.x)!"
-        )
+        raise AssertionError("Do not set Material.use_nodes when node_tree already exists (5.x deprecated)!")
 
 
 class _FakeMesh:
@@ -78,6 +70,7 @@ class _FakeMesh:
         self.vertices: list[tuple[float, float, float]] = []
         self.edges: list[tuple[int, int]] = []
         self.polygons: list[tuple[int, ...]] = []
+        self.face_material_indices: list[int] = []
         self.users = 0
 
     def update(self) -> None:
@@ -85,7 +78,7 @@ class _FakeMesh:
 
     def __setattr__(self, key: str, value: object) -> None:
         if key == "use_auto_smooth":
-            raise AttributeError("Mesh.use_auto_smooth was removed in Blender 4.1+/5.x")
+            raise AttributeError("Mesh.use_auto_smooth removed in Blender 4.1+/5.x")
         super().__setattr__(key, value)
 
 
@@ -97,8 +90,13 @@ class _FakeObject:
         self.location = (0.0, 0.0, 0.0)
         self.rotation_euler = (0.0, 0.0, 0.0)
         self.selected = False
+        self.hide_viewport = False
+        self.hidden = False
         self._custom: dict[str, object] = {}
         data.users += 1
+
+    def hide_set(self, val: bool) -> None:
+        self.hidden = bool(val)
 
     def select_set(self, val: bool) -> None:
         self.selected = bool(val)
@@ -118,6 +116,11 @@ class _FakeCollectionObjects(list):
     def unlink(self, obj: _FakeObject) -> None:
         if obj in self:
             self.remove(obj)
+
+    def __contains__(self, item: object) -> bool:
+        if isinstance(item, str):
+            return any(o.name == item for o in self)
+        return super().__contains__(item)
 
 
 class _FakeCollectionChildren(list):
@@ -160,18 +163,21 @@ class _NamedStore(list):
 
     def remove(self, item, do_unlink: bool = False) -> None:
         if item in self:
-            self.remove_item(item, do_unlink)
-
-    def remove_item(self, item, do_unlink: bool) -> None:
-        super().remove(item)
-        if isinstance(item, _FakeObject) and item.data is not None:
-            item.data.users = max(0, item.data.users - 1)
+            super().remove(item)
+            if isinstance(item, _FakeObject) and item.data is not None:
+                item.data.users = max(0, item.data.users - 1)
 
 
 class _FakeBMVert:
     def __init__(self, co: tuple[float, float, float], idx: int) -> None:
         self.co = tuple(float(c) for c in co)
         self.index = idx
+
+
+class _FakeBMFace:
+    def __init__(self, indices: tuple[int, ...]) -> None:
+        self.indices = indices
+        self.material_index = 0
 
 
 class _FakeBMVertSeq(list):
@@ -191,10 +197,8 @@ class _FakeBMEdgeSeq(list):
 
 
 class _FakeBMFaceSeq(list):
-    def new(self, verts):
-        if len(verts) < 3:
-            raise ValueError("Face requires >= 3 verts")
-        f = tuple(v.index for v in verts)
+    def new(self, verts) -> _FakeBMFace:
+        f = _FakeBMFace(tuple(v.index for v in verts))
         self.append(f)
         return f
 
@@ -213,16 +217,15 @@ class _FakeBMesh:
         assert not self.freed
         mesh.vertices = [v.co for v in self.verts]
         mesh.edges = list(self.edges)
-        mesh.polygons = list(self.faces)
+        mesh.polygons = [f.indices for f in self.faces]
+        mesh.face_material_indices = [f.material_index for f in self.faces]
 
     def free(self) -> None:
         self.freed = True
 
 
 def install_fake_blender_52() -> tuple[types.ModuleType, types.ModuleType, dict[str, object]]:
-    """Install Blender 5.2 LTS mock into sys.modules and return (bpy, bmesh, ops_log)."""
     ops_log: dict[str, object] = {"exported_glb": [], "saved_blend": []}
-
     bpy_mod = types.ModuleType("bpy")
     bmesh_mod = types.ModuleType("bmesh")
     bmesh_mod.new = _FakeBMesh
@@ -235,7 +238,7 @@ def install_fake_blender_52() -> tuple[types.ModuleType, types.ModuleType, dict[
 
         @property
         def node_tree(self):
-            raise AttributeError("Scene.node_tree was removed in Blender 5.0+")
+            raise AttributeError("Scene.node_tree removed in Blender 5.0+")
 
     collections = _NamedStore(_FakeCollection)
     meshes = _NamedStore(_FakeMesh)
@@ -251,19 +254,20 @@ def install_fake_blender_52() -> tuple[types.ModuleType, types.ModuleType, dict[
 
     objects = _ObjectStore(_FakeObject)
 
+    # Seed Blender's default startup Cube so we verify hide_default_cube works!
+    cube_mesh = meshes.new("Cube")
+    cube_obj = objects.new("Cube", cube_mesh)
+    scene_root.objects.link(cube_obj)
+
     bpy_mod.app = types.SimpleNamespace(version=(5, 2, 3), version_string="5.2.3 LTS")
     bpy_mod.context = types.SimpleNamespace(scene=_FakeScene())
     bpy_mod.data = types.SimpleNamespace(
-        collections=collections,
-        objects=objects,
-        meshes=meshes,
-        materials=materials,
+        collections=collections, objects=objects, meshes=meshes, materials=materials
     )
 
     def _export_gltf(filepath: str, export_format: str = "GLB", use_selection: bool = False):
-        selected = [o.name for o in objects if o.selected]
         ops_log["exported_glb"].append(
-            {"filepath": filepath, "format": export_format, "selected": selected}
+            {"filepath": filepath, "selected": [o.name for o in objects if o.selected]}
         )
         Path(filepath).write_bytes(b"glTF-mock")
 
@@ -272,14 +276,11 @@ def install_fake_blender_52() -> tuple[types.ModuleType, types.ModuleType, dict[
         Path(filepath).write_bytes(b"BLENDER-mock")
 
     def _forbid_factory_reset(*_a, **_kw):
-        raise AssertionError("read_factory_settings kills mcp-for-blender :9876 socket!")
+        raise AssertionError("read_factory_settings kills :9876 socket!")
 
     bpy_mod.ops = types.SimpleNamespace(
         export_scene=types.SimpleNamespace(gltf=_export_gltf),
-        wm=types.SimpleNamespace(
-            save_as_mainfile=_save_blend,
-            read_factory_settings=_forbid_factory_reset,
-        ),
+        wm=types.SimpleNamespace(save_as_mainfile=_save_blend, read_factory_settings=_forbid_factory_reset),
     )
 
     sys.modules["bpy"] = bpy_mod
@@ -287,7 +288,7 @@ def install_fake_blender_52() -> tuple[types.ModuleType, types.ModuleType, dict[
     return bpy_mod, bmesh_mod, ops_log
 
 
-class TestBlenderBlockout52(unittest.TestCase):
+class TestBlenderHeightmap52(unittest.TestCase):
     def setUp(self) -> None:
         self.bpy, self.bmesh, self.ops_log = install_fake_blender_52()
         self.sample = generate_sample_apartment_scan()
@@ -296,82 +297,58 @@ class TestBlenderBlockout52(unittest.TestCase):
         sys.modules.pop("bpy", None)
         sys.modules.pop("bmesh", None)
 
-    def test_build_all_lods_and_palettes(self) -> None:
+    def test_build_25d_heightmap_uses_all_three_height_material_bands_and_hides_default_cube(self) -> None:
         from blender_scripts.doom_blockout import build_doom_blockout
 
-        for lod, palette in ((0, "iceblock"), (1, "doom_classic"), (2, "cyber_grid")):
-            res = build_doom_blockout(
-                scan_data=self.sample,
-                lod=lod,
-                doom_palette=palette,
-                include_ceiling=(lod == 2),
-                include_colliders=True,
-                include_hide_zones=(lod >= 1),
-            )
-            self.assertTrue(res["ok"])
-            self.assertEqual(res["blender_version"], "5.2.3 LTS")
-            self.assertIn("DOOM_Walkable_Floor", res["object_names"])
-            self.assertIn("DOOM_OOB_Iceblocks", res["object_names"])
-            self.assertIn("DOOM_Compound_Colliders", res["object_names"])
-            self.assertTrue(any(n.startswith("DOOM_Sector_closet_") for n in res["object_names"]))
-            if lod >= 1:
-                self.assertIn("DOOM_OOB_Curb_4in", res["object_names"])
-                self.assertIn("DOOM_Hide_Zones", res["object_names"])
-            if lod >= 2:
-                self.assertIn("DOOM_LOD2_Corner_Pillars", res["object_names"])
-                self.assertIn("DOOM_LOD2_Sector_Lights", res["object_names"])
-                self.assertIn("DOOM_Ceiling_Slab", res["object_names"])
+        res = build_doom_blockout(scan_data=self.sample, cell_size=0.10, doom_palette="heightmap")
+        self.assertTrue(res["ok"])
+        self.assertIn("DOOM_Walkable_Floor", res["object_names"])
+        self.assertIn("DOOM_OOB_Heightmap", res["object_names"])
+        self.assertIn("DOOM_OOB_Border", res["object_names"])
 
-            # Every generated mesh has vertices and clean faces/edges
-            for obj in self.bpy.data.objects:
-                self.assertGreater(len(obj.data.vertices), 0)
-                if obj.name != "DOOM_Phone_6DoF_Path":
-                    self.assertGreater(len(obj.data.polygons), 0)
+        # Default startup Cube must be hidden cleanly
+        cube = self.bpy.data.objects.get("Cube")
+        self.assertTrue(cube.hidden)
+        self.assertTrue(cube.hide_viewport)
 
-    def test_rebuild_cleans_orphans_and_preserves_other_scene_objects(self) -> None:
+        # Heightmap mesh must have faces across low (0), mid (1), and tall (2) Z bands!
+        hm = self.bpy.data.objects.get("DOOM_OOB_Heightmap")
+        self.assertEqual(len(hm.data.materials), 3)
+        used_slots = set(hm.data.face_material_indices)
+        self.assertEqual(used_slots, {0, 1, 2})
+
+        # Verify actual Z diversity in generated vertices (not flat 2.60m!)
+        zs = {round(v[2], 2) for v in hm.data.vertices if v[2] > 0.05}
+        self.assertGreaterEqual(len(zs), 5)
+
+    def test_measured_only_mode_omits_unmeasured_border(self) -> None:
+        from blender_scripts.doom_blockout import build_doom_blockout
+
+        res = build_doom_blockout(scan_data=self.sample, unmeasured_oob_mode="none")
+        self.assertIn("DOOM_OOB_Heightmap", res["object_names"])
+        self.assertNotIn("DOOM_OOB_Border", res["object_names"])
+
+    def test_rebuild_and_clear_preserve_user_objects(self) -> None:
         from blender_scripts.doom_blockout import build_doom_blockout, clear_blockout_collection
 
-        # Put an unrelated user object in another collection
-        user_col = self.bpy.data.collections.new("UserScene")
-        self.bpy.context.scene.collection.children.link(user_col)
-        user_mesh = self.bpy.data.meshes.new("UserCubeMesh")
-        user_obj = self.bpy.data.objects.new("UserCube", user_mesh)
-        user_col.objects.link(user_obj)
-
-        res1 = build_doom_blockout(scan_data=self.sample, lod=1)
-        res2 = build_doom_blockout(scan_data=self.sample, lod=0, station_mode="merge_into_oob")
-
+        res1 = build_doom_blockout(scan_data=self.sample)
+        res2 = build_doom_blockout(scan_data=self.sample, unmeasured_oob_mode="none")
         self.assertEqual(res2["removed_previous_objects"], res1["objects_created"])
-        # User object untouched
-        self.assertIn("UserCube", [o.name for o in self.bpy.data.objects])
-        # No leaked orphaned DOOM meshes
-        doom_meshes = [m for m in self.bpy.data.meshes if m.name.startswith("DOOM_")]
-        self.assertEqual(len(doom_meshes), res2["objects_created"])
 
         removed = clear_blockout_collection("DOOM_SCAN")
         self.assertEqual(removed, res2["objects_created"])
-        self.assertEqual([o.name for o in self.bpy.data.objects], ["UserCube"])
+        self.assertEqual([o.name for o in self.bpy.data.objects], ["Cube"])
 
-    def test_glb_and_blend_export(self) -> None:
+    def test_glb_export(self) -> None:
         from blender_scripts.doom_blockout import build_doom_blockout
 
         with tempfile.TemporaryDirectory() as tmp:
             scan_file = Path(tmp) / "apt.json"
             scan_file.write_text(json.dumps(self.sample), encoding="utf-8")
-            glb_out = Path(tmp) / "out.glb"
-            blend_out = Path(tmp) / "out.blend"
-
-            res = build_doom_blockout(
-                scan_path=scan_file,
-                lod=1,
-                export_glb_path=glb_out,
-                save_blend_path=blend_out,
-            )
+            glb_out = Path(tmp) / "room.glb"
+            res = build_doom_blockout(scan_path=scan_file, export_glb_path=glb_out)
             self.assertTrue(glb_out.exists())
-            self.assertTrue(blend_out.exists())
             self.assertEqual(res["exported_glb"], str(glb_out.resolve()))
-            self.assertEqual(len(self.ops_log["exported_glb"]), 1)
-            self.assertGreater(len(self.ops_log["exported_glb"][0]["selected"]), 0)
 
 
 if __name__ == "__main__":

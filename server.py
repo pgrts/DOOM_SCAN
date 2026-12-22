@@ -1,11 +1,11 @@
-"""Local PC server for DOOM_SCAN (Pixel 8a WebXR scanner + live Blender 5.2 bridge).
+"""Local PC server for DOOM_SCAN 2.5D (Pixel 8a WebXR depth scanner + Blender 5.2 bridge).
 
 Zero external Python dependencies (stdlib only; tested on Python 3.12-3.14).
 
 Usage on Windows:
     python server.py
     python server.py --live-blender
-    python server.py --port 8000 --blender-port 9876 --lod 1
+    python server.py --cell-size 0.10 --live-blender
 """
 
 from __future__ import annotations
@@ -30,8 +30,9 @@ from doom_core import (
     BlockoutParams,
     apply_scan_delta,
     generate_sample_apartment_scan,
+    ingest_point_cloud_to_depth_points,
     normalize_scan,
-    solve_blockout,
+    solve_heightmap,
 )
 
 REPO_ROOT = Path(__file__).resolve().parent
@@ -75,24 +76,26 @@ def parse_blockout_params(mapping: dict[str, Any]) -> BlockoutParams:
         return str(val).strip().lower() in ("1", "true", "yes", "on")
 
     return BlockoutParams(
-        cell_size=float(get_val("cell_size", 0.25)),
-        walkable_radius=float(get_val("walkable_radius", 0.34)),
-        capsule_max_step=float(get_val("capsule_max_step", 1.25)),
-        oob_margin=float(get_val("oob_margin", 0.75)),
-        oob_height=float(get_val("oob_height", 2.60)),
-        floor_thickness=float(get_val("floor_thickness", 0.12)),
-        curb_height=float(get_val("curb_height", 0.1016)),
-        ceiling_height=float(get_val("ceiling_height", 2.60)),
-        include_ceiling=to_bool(get_val("include_ceiling", False)),
-        include_colliders=to_bool(get_val("include_colliders", True)),
-        include_hide_zones=to_bool(get_val("include_hide_zones", False)),
-        station_mode=str(get_val("station_mode", "separate")),
-        oob_mode=str(get_val("oob_mode", "iceblock")),
-        lod=int(get_val("lod", 1)),
+        cell_size=float(get_val("cell_size", 0.10)),
+        walkable_radius=float(get_val("walkable_radius", 0.28)),
+        capsule_max_step=float(get_val("capsule_max_step", 1.20)),
+        oob_margin=float(get_val("oob_margin", 0.40)),
+        height_quantize_m=float(get_val("height_quantize_m", 0.10)),
+        height_percentile=float(get_val("height_percentile", 0.90)),
+        min_depth_hits=int(get_val("min_depth_hits", 1)),
+        min_oob_height=float(get_val("min_oob_height", 0.1016)),
+        max_oob_height=float(get_val("max_oob_height", 2.80)),
+        default_wall_height=float(get_val("default_wall_height", 2.40)),
+        unmeasured_oob_mode=str(get_val("unmeasured_oob_mode", "perimeter")),
+        floor_thickness=float(get_val("floor_thickness", 0.10)),
+        include_stations=to_bool(get_val("include_stations", True)),
+        include_4in_curb=to_bool(get_val("include_4in_curb", False)),
+        hide_default_cube=to_bool(get_val("hide_default_cube", True)),
         center_origin=to_bool(get_val("center_origin", False)),
         smooth_pinholes=to_bool(get_val("smooth_pinholes", True)),
+        smooth_heights=to_bool(get_val("smooth_heights", True)),
         collection_name=str(get_val("collection_name", "DOOM_SCAN")),
-        doom_palette=str(get_val("doom_palette", "iceblock")),
+        doom_palette=str(get_val("doom_palette", "heightmap")),
     ).clamped()
 
 
@@ -123,15 +126,13 @@ class ScanServerState:
 
     def _empty_scan(self) -> dict[str, Any]:
         return {
-            "schema_version": "1.1",
+            "schema_version": "2.0",
             "scan_id": "empty",
             "coord_system": "webxr_y_up",
             "floor_y": 0.0,
             "walkable": [],
-            "oob_marks": [],
+            "depth_points": [],
             "stations": [],
-            "furniture": [],
-            "sectors": [],
         }
 
     def read_raw_scan(self) -> dict[str, Any]:
@@ -142,11 +143,11 @@ class ScanServerState:
 
     def write_raw_scan(self, data: dict[str, Any]) -> dict[str, Any]:
         enriched = dict(data)
-        enriched.setdefault("schema_version", "1.1")
+        enriched.setdefault("schema_version", "2.0")
         enriched.setdefault("coord_system", "webxr_y_up")
         enriched["updated_at"] = datetime.now(timezone.utc).isoformat()
         tmp_path = self.scan_path.with_suffix(".json.tmp")
-        encoded = json.dumps(enriched, indent=2)
+        encoded = json.dumps(enriched)
         with self.lock:
             tmp_path.write_text(encoded, encoding="utf-8")
             tmp_path.replace(self.scan_path)
@@ -163,7 +164,7 @@ class ScanServerState:
             merged = apply_scan_delta(existing, delta)
             merged["updated_at"] = datetime.now(timezone.utc).isoformat()
             tmp_path = self.scan_path.with_suffix(".json.tmp")
-            tmp_path.write_text(json.dumps(merged, indent=2), encoding="utf-8")
+            tmp_path.write_text(json.dumps(merged), encoding="utf-8")
             tmp_path.replace(self.scan_path)
             self.sync_counter += 1
             return merged
@@ -223,8 +224,8 @@ def make_handler(state: ScanServerState) -> type[BaseHTTPRequestHandler]:
             length = int(self.headers.get("Content-Length", "0") or "0")
             if length <= 0:
                 return {}
-            if length > 20 * 1024 * 1024:
-                raise ValueError("Payload too large (>20MB)")
+            if length > 30 * 1024 * 1024:
+                raise ValueError("Payload too large (>30MB)")
             raw = self.rfile.read(length)
             parsed = json.loads(raw.decode("utf-8"))
             if not isinstance(parsed, dict):
@@ -243,13 +244,11 @@ def make_handler(state: ScanServerState) -> type[BaseHTTPRequestHandler]:
             path = parsed.path
 
             if path in ("/", "/index.html"):
-                html = (WEB_DIR / "index.html").read_bytes()
-                self._send_bytes(200, html, "text/html; charset=utf-8")
+                self._send_bytes(200, (WEB_DIR / "index.html").read_bytes(), "text/html; charset=utf-8")
                 return
 
             if path in ("/preview", "/preview.html"):
-                html = (WEB_DIR / "preview.html").read_bytes()
-                self._send_bytes(200, html, "text/html; charset=utf-8")
+                self._send_bytes(200, (WEB_DIR / "preview.html").read_bytes(), "text/html; charset=utf-8")
                 return
 
             if path == "/api/health":
@@ -270,34 +269,20 @@ def make_handler(state: ScanServerState) -> type[BaseHTTPRequestHandler]:
                 self._send_json(200, state.read_raw_scan())
                 return
 
-            if path == "/api/colliders":
-                qs = parse_qs(parsed.query)
-                params = parse_blockout_params(qs) if qs else state.default_params
-                raw_scan = state.read_raw_scan()
-                solved = solve_blockout(normalize_scan(raw_scan), params)
-                prev = solved.to_preview_dict()
-                self._send_json(
-                    200,
-                    {
-                        "ok": True,
-                        "stats": prev["stats"],
-                        "colliders": prev["colliders"],
-                        "hide_pockets": prev["hide_pockets"],
-                    },
-                )
-                return
-
             if path == "/api/preview":
                 qs = parse_qs(parsed.query)
                 params = parse_blockout_params(qs) if qs else state.default_params
                 raw_scan = state.read_raw_scan()
-                solved = solve_blockout(normalize_scan(raw_scan), params)
+                solved = solve_heightmap(normalize_scan(raw_scan), params)
+                # Send lightweight raw_scan summary (omit huge raw depth_points list in preview poll)
+                light_raw = {k: v for k, v in raw_scan.items() if k != "depth_points"}
+                light_raw["depth_points_count"] = len(raw_scan.get("depth_points", []) or [])
                 self._send_json(
                     200,
                     {
                         "lan_url": state.lan_url,
                         "scan_path": str(state.scan_path),
-                        "raw_scan": raw_scan,
+                        "raw_scan": light_raw,
                         "preview": solved.to_preview_dict(),
                     },
                 )
@@ -317,18 +302,41 @@ def make_handler(state: ScanServerState) -> type[BaseHTTPRequestHandler]:
                     return
 
                 saved = state.apply_delta_and_save(delta)
-                solved = solve_blockout(normalize_scan(saved), state.default_params)
+                solved = solve_heightmap(normalize_scan(saved), state.default_params)
                 stats = solved.stats()
                 ar_feedback = solved.to_ar_feedback_dict()
-                appended = len(delta.get("walkable_append", []) or [])
+                dw = len(delta.get("walkable_append", []) or [])
+                dd = len(delta.get("depth_append", []) or [])
                 print(
-                    f"[DELTA #{state.sync_counter}] +{appended} pts "
-                    f"(total {len(saved.get('walkable', []))} | {stats['walkable_area_m2']}m²) | "
-                    f"Walls: {stats['boundary_wall_segments']} | OOB: {stats['oob_iceblocks']} | "
-                    f"Colliders: {stats['compound_colliders']}"
+                    f"[DELTA #{state.sync_counter}] +{dw} walk, +{dd} depth "
+                    f"(walk {stats['walkable_area_m2']}m² | Z-lvls: {stats['distinct_height_levels']} "
+                    f"max {stats['max_measured_height_m']}m | blocks: {stats['oob_blocks']})"
                 )
                 state.trigger_live_blender_async()
                 self._send_json(200, {"ok": True, "stats": stats, "ar": ar_feedback})
+                return
+
+            if path == "/api/pointcloud":
+                # Drop-in ingest for offline GTX 1660 Depth Anything / MASt3R / VGGT point clouds
+                try:
+                    body = self._read_json_body()
+                    pts = body.get("points", [])
+                    coord = str(body.get("coord_system", "blender_z_up"))
+                    floor_z = float(body.get("floor_z", 0.0))
+                    replace = bool(body.get("replace", True))
+                    depth_pts = ingest_point_cloud_to_depth_points(pts, floor_z=floor_z, coord_system=coord)
+                    delta = {"depth_points": depth_pts} if replace else {"depth_append": depth_pts}
+                    saved = state.apply_delta_and_save(delta)
+                    solved = solve_heightmap(normalize_scan(saved), state.default_params)
+                    stats = solved.stats()
+                    print(
+                        f"[POINTCLOUD] Ingested {len(depth_pts)} pts -> "
+                        f"{stats['measured_oob_blocks']} height blocks ({stats['distinct_height_levels']} Z-lvls)"
+                    )
+                    state.trigger_live_blender_async()
+                    self._send_json(200, {"ok": True, "ingested": len(depth_pts), "stats": stats})
+                except Exception as exc:
+                    self._send_json(400, {"ok": False, "error": str(exc)})
                 return
 
             if path in ("/api/scan", "/scan"):
@@ -338,14 +346,19 @@ def make_handler(state: ScanServerState) -> type[BaseHTTPRequestHandler]:
                     self._send_json(400, {"ok": False, "error": f"Invalid JSON: {exc}"})
                     return
 
+                # Preserve existing depth_points when PC UI updates stations/walkable without resending depth
+                if "depth_points" not in data and not data.get("reset"):
+                    existing = state.read_raw_scan()
+                    if existing.get("depth_points"):
+                        data["depth_points"] = existing["depth_points"]
+
                 saved = state.write_raw_scan(data)
-                solved = solve_blockout(normalize_scan(saved), state.default_params)
+                solved = solve_heightmap(normalize_scan(saved), state.default_params)
                 stats = solved.stats()
                 print(
                     f"[SYNC #{state.sync_counter}] "
-                    f"Walkable: {len(saved.get('walkable', []))} pts ({stats['walkable_area_m2']}m²) | "
-                    f"OOB iceblocks: {stats['oob_iceblocks']} ({stats['compression_ratio']}x) | "
-                    f"Stations: {stats['stations']} | Sectors: {stats['height_sectors']}"
+                    f"Walk: {stats['walkable_area_m2']}m² | Depth pts: {stats['depth_points_total']} | "
+                    f"OOB blocks: {stats['oob_blocks']} ({stats['distinct_height_levels']} Z-lvls)"
                 )
                 state.trigger_live_blender_async()
                 self._send_json(
@@ -360,12 +373,12 @@ def make_handler(state: ScanServerState) -> type[BaseHTTPRequestHandler]:
                 else:
                     sample = generate_sample_apartment_scan()
                 saved = state.write_raw_scan(sample)
-                solved = solve_blockout(normalize_scan(saved), state.default_params)
+                solved = solve_heightmap(normalize_scan(saved), state.default_params)
                 stats = solved.stats()
                 print(
-                    f"[SAMPLE LOADED] Walkable: {len(saved['walkable'])} pts | "
-                    f"OOB iceblocks: {stats['oob_iceblocks']} | "
-                    f"Colliders: {stats['compound_colliders']} | Hide pockets: {stats['hide_pockets']}"
+                    f"[SAMPLE LOADED] Walk: {stats['walkable_area_m2']}m² | "
+                    f"Depth pts: {stats['depth_points_total']} | "
+                    f"OOB blocks: {stats['oob_blocks']} ({stats['distinct_height_levels']} Z-lvls)"
                 )
                 state.trigger_live_blender_async()
                 self._send_json(200, {"ok": True, "stats": stats})
@@ -398,7 +411,6 @@ def make_handler(state: ScanServerState) -> type[BaseHTTPRequestHandler]:
 
 
 def ensure_self_signed_cert(cert_path: Path, key_path: Path, lan_ip: str) -> bool:
-    """Generate a local self-signed TLS cert via openssl if requested via --https."""
     if cert_path.exists() and key_path.exists():
         return True
     openssl = shutil.which("openssl")
@@ -428,7 +440,7 @@ def ensure_self_signed_cert(cert_path: Path, key_path: Path, lan_ip: str) -> boo
 
 
 def build_arg_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(description="DOOM_SCAN local WebXR server + Blender 5.2 bridge")
+    p = argparse.ArgumentParser(description="DOOM_SCAN 2.5D WebXR depth server + Blender 5.2 bridge")
     p.add_argument("--host", default="0.0.0.0", help="Bind address (default: 0.0.0.0)")
     p.add_argument("--port", type=int, default=8000, help="HTTP port (default: 8000)")
     p.add_argument("--scan-file", default=str(DEFAULT_SCAN_PATH), help="Path to apartment_scan.json")
@@ -439,8 +451,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--blender-host", default="127.0.0.1", help="Blender MCP addon host")
     p.add_argument("--blender-port", type=int, default=9876, help="Blender MCP addon TCP port")
-    p.add_argument("--lod", type=int, default=1, choices=[0, 1, 2], help="Default LOD tier (0/1/2)")
-    p.add_argument("--cell-size", type=float, default=0.25, help="Default voxel cell size in meters")
+    p.add_argument("--cell-size", type=float, default=0.10, help="Grid cell size in meters (default: 0.10)")
     p.add_argument("--https", action="store_true", help="Serve HTTPS (auto-creates dev cert via openssl)")
     p.add_argument("--cert", default=str(DATA_DIR / "dev_cert.pem"), help="TLS certificate path")
     p.add_argument("--key", default=str(DATA_DIR / "dev_key.pem"), help="TLS private key path")
@@ -453,7 +464,7 @@ def main(argv: list[str] | None = None) -> None:
     scheme = "https" if args.https else "http"
     lan_url = f"{scheme}://{lan_ip}:{args.port}"
 
-    default_params = BlockoutParams(lod=args.lod, cell_size=args.cell_size).clamped()
+    default_params = BlockoutParams(cell_size=args.cell_size).clamped()
     state = ScanServerState(
         scan_path=Path(args.scan_file).resolve(),
         lan_url=lan_url,
@@ -475,12 +486,12 @@ def main(argv: list[str] | None = None) -> None:
         server.socket = ctx.wrap_socket(server.socket, server_side=True)
 
     print("=" * 68)
-    print("  DOOM_SCAN LOCAL SERVER READY (DROP 1: AR WIREFRAME + COLLIDERS)")
+    print("  DOOM_SCAN 2.5D SERVER READY (WALKABLE + OOB_HEIGHT @ 0.10m)")
     print("=" * 68)
-    print(f"  PC Automap & 3D Ferret Sim : {scheme}://localhost:{args.port}/preview")
-    print(f"  Pixel 8a WebXR Scanner     : {lan_url}")
-    print(f"  Scan JSON Output           : {state.scan_path}")
-    print(f"  Live Blender Push (:9876)  : {'ON' if args.live_blender else 'OFF (use --live-blender or /preview button)'}")
+    print(f"  PC 2.5D Viewer & Blender Push : {scheme}://localhost:{args.port}/preview")
+    print(f"  Pixel 8a WebXR Depth Scanner  : {lan_url}")
+    print(f"  Scan JSON Output              : {state.scan_path}")
+    print(f"  Live Blender Push (:9876)     : {'ON' if args.live_blender else 'OFF (use --live-blender or /preview)'}")
     if not args.https:
         print("-" * 68)
         print("  PIXEL 8a CHROME ONE-TIME SETUP (same Wi-Fi):")

@@ -132,10 +132,9 @@ def push_doom_blockout(
     host: str = "127.0.0.1",
     port: int = 9876,
     export_glb_path: str | Path | None = None,
-    export_colliders_json_path: str | Path | None = None,
     timeout: float = 30.0,
 ) -> dict[str, Any]:
-    """Trigger parameterized DOOM procedural blockout generation inside running Blender."""
+    """Trigger parameterized 2.5D DOOM heightmap generation inside running Blender."""
     root = Path(repo_root or Path(__file__).resolve().parent).resolve()
     scan_abs = Path(scan_path).resolve()
     if isinstance(params, BlockoutParams):
@@ -148,7 +147,6 @@ def push_doom_blockout(
         params_dict = asdict(BlockoutParams())
 
     export_str = str(Path(export_glb_path).resolve()) if export_glb_path else None
-    colliders_str = str(Path(export_colliders_json_path).resolve()) if export_colliders_json_path else None
 
     code = f"""
 import importlib, json, sys
@@ -163,7 +161,6 @@ res = doom_blockout.build_doom_blockout(
     scan_path={str(scan_abs)!r},
     params={params_dict!r},
     export_glb_path={export_str!r},
-    export_colliders_json_path={colliders_str!r},
 )
 print({RESULT_MARKER!r} + json.dumps(res))
 """.strip()
