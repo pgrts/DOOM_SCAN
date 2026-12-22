@@ -1,0 +1,659 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DOOM_SCAN — Live Automap &amp; Blender 5.2 Control</title>
+  <style>
+    :root {
+      --bg: #080c10;
+      --panel: #101720;
+      --panel-2: #15202c;
+      --border: rgba(92, 225, 255, 0.25);
+      --walk: #2dff88;
+      --ice: #5ce1ff;
+      --station: #ffb84d;
+      --danger: #ff5d73;
+      --text: #e8f1f6;
+      --muted: #8ea6b8;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      height: 100%;
+      background: var(--bg);
+      color: var(--text);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+    }
+    .layout {
+      display: grid;
+      grid-template-columns: 1fr 370px;
+      height: 100vh;
+    }
+    @media (max-width: 960px) {
+      .layout { grid-template-columns: 1fr; height: auto; }
+      .map-pane { height: 60vh; }
+    }
+    .map-pane {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      background: #05080b;
+      border-right: 1px solid var(--border);
+      overflow: hidden;
+    }
+    .map-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 10px 14px;
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+      flex-wrap: wrap;
+    }
+    .brand {
+      font-size: 14px;
+      font-weight: 800;
+      letter-spacing: 0.08em;
+      color: var(--ice);
+    }
+    .canvas-wrap {
+      position: relative;
+      flex: 1;
+      overflow: hidden;
+    }
+    #automap {
+      width: 100%;
+      height: 100%;
+      display: block;
+      cursor: crosshair;
+    }
+    .legend {
+      position: absolute;
+      bottom: 12px;
+      left: 12px;
+      background: rgba(8, 12, 16, 0.86);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 7px 10px;
+      font-size: 11px;
+      display: flex;
+      gap: 12px;
+      flex-wrap: wrap;
+      pointer-events: none;
+    }
+    .dot { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 5px; vertical-align: middle; }
+
+    .sidebar {
+      overflow-y: auto;
+      padding: 14px;
+      background: var(--panel);
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .box {
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px;
+    }
+    .box h2 {
+      margin: 0 0 8px;
+      font-size: 12px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--ice);
+    }
+    .stat-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      font-size: 12px;
+    }
+    .stat {
+      background: rgba(0, 0, 0, 0.28);
+      border-radius: 7px;
+      padding: 7px 9px;
+    }
+    .stat .k { color: var(--muted); font-size: 10px; text-transform: uppercase; }
+    .stat .v { font-size: 15px; font-weight: 800; margin-top: 2px; }
+    .v.walk { color: var(--walk); }
+    .v.ice { color: var(--ice); }
+    .v.sta { color: var(--station); }
+
+    label.ctrl {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      font-size: 11px;
+      color: var(--muted);
+      margin-bottom: 8px;
+    }
+    label.ctrl .top { display: flex; justify-content: space-between; color: var(--text); }
+    input[type="range"] { width: 100%; accent-color: var(--ice); }
+    select {
+      background: #0c1218;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 6px 8px;
+      font: inherit;
+      font-size: 12px;
+    }
+    .row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+    .btn {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: rgba(92, 225, 255, 0.10);
+      color: var(--text);
+      border-radius: 7px;
+      padding: 7px 10px;
+      font: inherit;
+      font-size: 11px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .btn:hover { background: rgba(92, 225, 255, 0.20); }
+    .btn-green { border-color: var(--walk); background: rgba(45, 255, 136, 0.16); color: var(--walk); }
+    .btn-green:hover { background: rgba(45, 255, 136, 0.28); }
+    .btn-amber { border-color: var(--station); background: rgba(255, 184, 77, 0.15); color: var(--station); }
+    .btn-danger { border-color: rgba(255, 93, 115, 0.55); color: var(--danger); }
+    .btn.active { border-color: var(--walk); background: rgba(45, 255, 136, 0.24); color: var(--walk); }
+    .btn-full { width: 100%; padding: 10px 12px; font-size: 12px; }
+
+    .mono-box {
+      background: #070b0f;
+      border: 1px solid rgba(255,255,255,0.1);
+      border-radius: 6px;
+      padding: 7px 8px;
+      font-size: 11px;
+      color: var(--ice);
+      word-break: break-all;
+      margin: 6px 0;
+    }
+    #blender-log {
+      font-size: 11px;
+      color: var(--muted);
+      margin-top: 8px;
+      white-space: pre-wrap;
+      max-height: 110px;
+      overflow-y: auto;
+    }
+    .badge {
+      display: inline-block;
+      padding: 2px 7px;
+      border-radius: 999px;
+      font-size: 10px;
+      font-weight: 700;
+      border: 1px solid currentColor;
+    }
+    .ok { color: var(--walk); }
+    .warn { color: var(--station); }
+    .err { color: var(--danger); }
+  </style>
+</head>
+<body>
+  <div class="layout">
+    <div class="map-pane">
+      <div class="map-toolbar">
+        <div class="brand">DOOM_SCAN // LIVE AUTOMAP</div>
+        <div class="row">
+          <button class="btn active" data-sim="view" type="button">Live Watch</button>
+          <button class="btn" data-sim="walk" type="button">Sim Walk</button>
+          <button class="btn" data-sim="chair" type="button">+Chair</button>
+          <button class="btn" data-sim="couch" type="button">+Couch</button>
+          <button class="btn" data-sim="oob" type="button">+OOB</button>
+          <button class="btn btn-amber" id="btn-sample" type="button">Load Sample Apt</button>
+          <button class="btn btn-danger" id="btn-clear" type="button">Clear</button>
+        </div>
+      </div>
+
+      <div class="canvas-wrap">
+        <canvas id="automap"></canvas>
+        <div class="legend">
+          <span><span class="dot" style="background:#184a62;border:1px solid #5ce1ff;"></span>OOB Iceblocks (merged)</span>
+          <span><span class="dot" style="background:#123823;border:1px solid #2dff88;"></span>Walkable Floor</span>
+          <span><span class="dot" style="background:#ffb84d;"></span>Station</span>
+          <span><span class="dot" style="background:#fff;border-radius:50%;"></span>Phone 6DoF Path</span>
+        </div>
+      </div>
+    </div>
+
+    <aside class="sidebar">
+      <div class="box">
+        <h2>Pixel 8a LAN Scanner</h2>
+        <div style="font-size: 11px; color: var(--muted);">
+          Open on Pixel 8a Chrome (same Wi-Fi):
+        </div>
+        <div class="mono-box" id="lan-url">Loading...</div>
+        <div style="font-size: 11px; color: var(--muted); line-height: 1.45;">
+          In Pixel 8a Chrome, enable:<br />
+          <span style="color: var(--text);">chrome://flags/#unsafely-treat-insecure-origin-as-secure</span><br />
+          and paste the URL above, then Relaunch.
+        </div>
+      </div>
+
+      <div class="box">
+        <h2>Iceblock Compression Stats</h2>
+        <div class="stat-grid">
+          <div class="stat"><div class="k">OOB Iceblocks</div><div class="v ice" id="st-oob">0</div></div>
+          <div class="stat"><div class="k">Compression</div><div class="v ice" id="st-comp">0x</div></div>
+          <div class="stat"><div class="k">Walkable Area</div><div class="v walk" id="st-area">0 m²</div></div>
+          <div class="stat"><div class="k">Stations / Walls</div><div class="v sta" id="st-sw">0 / 0</div></div>
+        </div>
+      </div>
+
+      <div class="box">
+        <h2>Blender 5.2 Blockout Params</h2>
+        <label class="ctrl">
+          <span class="top"><span>LOD Detail Tier</span><strong id="v-lod">1 (DOOM Sector)</strong></span>
+          <select id="p-lod">
+            <option value="0">LOD 0 — Raw OOB Iceblock (fastest)</option>
+            <option value="1" selected>LOD 1 — DOOM Sectors + 4&Prime; Curb</option>
+            <option value="2">LOD 2 — Digital Twin+ Pillars/Lights</option>
+          </select>
+        </label>
+
+        <label class="ctrl">
+          <span class="top"><span>Grid Cell Size</span><strong id="v-cell">0.25m</strong></span>
+          <input id="p-cell" type="range" min="0.12" max="0.50" step="0.01" value="0.25" />
+        </label>
+
+        <label class="ctrl">
+          <span class="top"><span>Walkable Footprint Radius</span><strong id="v-rad">0.34m</strong></span>
+          <input id="p-rad" type="range" min="0.20" max="0.60" step="0.02" value="0.34" />
+        </label>
+
+        <label class="ctrl">
+          <span class="top"><span>OOB Iceblock Height</span><strong id="v-height">2.60m</strong></span>
+          <input id="p-height" type="range" min="0.80" max="3.60" step="0.10" value="2.60" />
+        </label>
+
+        <label class="ctrl">
+          <span class="top"><span>OOB Geometry Mode</span></span>
+          <select id="p-oobmode">
+            <option value="iceblock" selected>Solid Iceblock (merged volume)</option>
+            <option value="walls_only">Perimeter Walls Only</option>
+          </select>
+        </label>
+
+        <label class="ctrl">
+          <span class="top"><span>Stations Handling</span></span>
+          <select id="p-stamode">
+            <option value="separate" selected>Separate Station Blockouts</option>
+            <option value="merge_into_oob">Merge Stations into OOB Iceblock</option>
+            <option value="ignore">Ignore Stations (OOB + Walkable only)</option>
+          </select>
+        </label>
+
+        <label class="ctrl">
+          <span class="top"><span>DOOM Palette</span></span>
+          <select id="p-palette">
+            <option value="iceblock" selected>Iceblock Cyan / Neon Floor</option>
+            <option value="doom_classic">DOOM 1993 Techbase</option>
+            <option value="cyber_grid">Cyber Grid High-Contrast</option>
+          </select>
+        </label>
+
+        <label class="row" style="font-size: 11px; margin: 6px 0 10px; cursor: pointer;">
+          <input id="p-ceil" type="checkbox" /> Include Ceiling Slab
+        </label>
+
+        <div class="row" style="margin-bottom: 8px;">
+          <button class="btn btn-green btn-full" id="btn-push-blender" type="button">
+            Build Blockout in Blender 5.2 (:9876)
+          </button>
+        </div>
+        <div class="row" style="justify-content: space-between; font-size: 11px;">
+          <span>Blender MCP Socket:</span>
+          <span id="blender-badge" class="badge warn">Not checked</span>
+        </div>
+        <div id="blender-log"></div>
+      </div>
+    </aside>
+  </div>
+
+  <script>
+    const canvas = document.getElementById('automap');
+    const ctx = canvas.getContext('2d');
+    let simMode = 'view';
+    let latestPreview = null;
+    let currentRawScan = null;
+    let isDrawing = false;
+    let lastDrawWorld = null;
+    let viewTransform = { cx: 2, cy: 2, scale: 60 };
+
+    const inputs = {
+      lod: document.getElementById('p-lod'),
+      cell: document.getElementById('p-cell'),
+      rad: document.getElementById('p-rad'),
+      height: document.getElementById('p-height'),
+      oobmode: document.getElementById('p-oobmode'),
+      stamode: document.getElementById('p-stamode'),
+      palette: document.getElementById('p-palette'),
+      ceil: document.getElementById('p-ceil')
+    };
+
+    function getParams() {
+      return {
+        lod: parseInt(inputs.lod.value, 10),
+        cell_size: parseFloat(inputs.cell.value),
+        walkable_radius: parseFloat(inputs.rad.value),
+        oob_height: parseFloat(inputs.height.value),
+        ceiling_height: parseFloat(inputs.height.value),
+        oob_mode: inputs.oobmode.value,
+        station_mode: inputs.stamode.value,
+        doom_palette: inputs.palette.value,
+        include_ceiling: inputs.ceil.checked
+      };
+    }
+
+    function updateParamLabels() {
+      document.getElementById('v-cell').textContent = `${parseFloat(inputs.cell.value).toFixed(2)}m`;
+      document.getElementById('v-rad').textContent = `${parseFloat(inputs.rad.value).toFixed(2)}m`;
+      document.getElementById('v-height').textContent = `${parseFloat(inputs.height.value).toFixed(2)}m`;
+      const lodNames = ['0 (Raw Iceblock)', '1 (DOOM Sector)', '2 (Digital Twin+)'];
+      document.getElementById('v-lod').textContent = lodNames[parseInt(inputs.lod.value, 10)];
+    }
+
+    Object.values(inputs).forEach((el) => {
+      el.addEventListener('input', () => { updateParamLabels(); fetchPreview(); });
+      el.addEventListener('change', () => { updateParamLabels(); fetchPreview(); });
+    });
+    updateParamLabels();
+
+    // Mode buttons
+    document.querySelectorAll('[data-sim]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        simMode = btn.dataset.sim;
+        document.querySelectorAll('[data-sim]').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+      });
+    });
+
+    function resizeCanvas() {
+      const rect = canvas.parentElement.getBoundingClientRect();
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      canvas.width = Math.max(300, Math.floor(rect.width * dpr));
+      canvas.height = Math.max(300, Math.floor(rect.height * dpr));
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      drawAutomap();
+    }
+    window.addEventListener('resize', resizeCanvas);
+
+    function screenToWorld(clientX, clientY) {
+      const rect = canvas.getBoundingClientRect();
+      const sx = clientX - rect.left;
+      const sy = clientY - rect.top;
+      const w = rect.width;
+      const h = rect.height;
+      const wx = viewTransform.cx + (sx - w * 0.5) / viewTransform.scale;
+      const wy = viewTransform.cy - (sy - h * 0.5) / viewTransform.scale;
+      return { x: wx, y: wy };
+    }
+
+    function drawAutomap() {
+      const rect = canvas.getBoundingClientRect();
+      const w = rect.width;
+      const h = rect.height;
+      ctx.clearRect(0, 0, w, h);
+
+      if (!latestPreview || !latestPreview.stats) {
+        ctx.fillStyle = '#8ea6b8';
+        ctx.font = '13px monospace';
+        ctx.fillText('No scan yet — walk with Pixel 8a or click "Load Sample Apt"', 24, 40);
+        return;
+      }
+
+      const b = latestPreview.stats.bounds_m;
+      const spanX = Math.max(b.width, 3.0);
+      const spanY = Math.max(b.depth, 3.0);
+      const scale = Math.min((w - 60) / spanX, (h - 60) / spanY);
+      const cx = 0.5 * (b.min_x + b.max_x);
+      const cy = 0.5 * (b.min_y + b.max_y);
+      viewTransform = { cx, cy, scale };
+
+      const toX = (x) => w * 0.5 + (x - cx) * scale;
+      const toY = (y) => h * 0.5 - (y - cy) * scale; // Blender +Y is up on automap
+
+      // Background 1m grid
+      ctx.strokeStyle = 'rgba(255,255,255,0.05)';
+      ctx.lineWidth = 1;
+      for (let gx = Math.floor(b.min_x) - 1; gx <= Math.ceil(b.max_x) + 1; gx++) {
+        ctx.beginPath();
+        ctx.moveTo(toX(gx), 0); ctx.lineTo(toX(gx), h);
+        ctx.stroke();
+      }
+      for (let gy = Math.floor(b.min_y) - 1; gy <= Math.ceil(b.max_y) + 1; gy++) {
+        ctx.beginPath();
+        ctx.moveTo(0, toY(gy)); ctx.lineTo(w, toY(gy));
+        ctx.stroke();
+      }
+
+      // 1. OOB Iceblocks (greedy-merged rectangles)
+      for (const r of latestPreview.oob_rects) {
+        const x0 = toX(r.min_x);
+        const y0 = toY(r.max_y);
+        const rw = (r.max_x - r.min_x) * scale;
+        const rh = (r.max_y - r.min_y) * scale;
+        ctx.fillStyle = 'rgba(34, 118, 156, 0.42)';
+        ctx.fillRect(x0, y0, rw, rh);
+        ctx.strokeStyle = 'rgba(92, 225, 255, 0.52)';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(x0 + 0.5, y0 + 0.5, rw - 1, rh - 1);
+      }
+
+      // 2. Walkable Floor Slabs
+      for (const r of latestPreview.walkable_rects) {
+        const x0 = toX(r.min_x);
+        const y0 = toY(r.max_y);
+        const rw = (r.max_x - r.min_x) * scale;
+        const rh = (r.max_y - r.min_y) * scale;
+        ctx.fillStyle = 'rgba(24, 92, 54, 0.56)';
+        ctx.fillRect(x0, y0, rw, rh);
+        ctx.strokeStyle = 'rgba(45, 255, 136, 0.20)';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(x0, y0, rw, rh);
+      }
+
+      // 3. DOOM Boundary Walls (crisp neon lines)
+      ctx.strokeStyle = '#6cf7ff';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      for (const seg of latestPreview.boundary_walls) {
+        ctx.moveTo(toX(seg.x0), toY(seg.y0));
+        ctx.lineTo(toX(seg.x1), toY(seg.y1));
+      }
+      ctx.stroke();
+
+      // 4. Stations (rotated boxes)
+      for (const s of latestPreview.stations) {
+        ctx.save();
+        ctx.translate(toX(s.x), toY(s.y));
+        ctx.rotate(-s.yaw_rad);
+        const sw = s.size_x * scale;
+        const sd = s.size_y * scale;
+        ctx.fillStyle = 'rgba(255, 184, 77, 0.45)';
+        ctx.strokeStyle = '#ffb84d';
+        ctx.lineWidth = 1.6;
+        ctx.fillRect(-sw / 2, -sd / 2, sw, sd);
+        ctx.strokeRect(-sw / 2, -sd / 2, sw, sd);
+        ctx.fillStyle = '#fff5dc';
+        ctx.font = 'bold 10px monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText(s.kind.toUpperCase(), 0, 3);
+        ctx.restore();
+      }
+
+      // 5. Phone 6DoF Walking Trail
+      const path = latestPreview.path_points || [];
+      if (path.length > 1) {
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.65)';
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([4, 4]);
+        ctx.beginPath();
+        ctx.moveTo(toX(path[0][0]), toY(path[0][1]));
+        for (let i = 1; i < path.length; i++) {
+          ctx.lineTo(toX(path[i][0]), toY(path[i][1]));
+        }
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      if (path.length > 0) {
+        const last = path[path.length - 1];
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(toX(last[0]), toY(last[1]), 4.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    async function fetchPreview() {
+      const p = getParams();
+      const qs = new URLSearchParams(p).toString();
+      try {
+        const res = await fetch(`/api/preview?${qs}`);
+        if (!res.ok) return;
+        const data = await res.json();
+        latestPreview = data.preview;
+        currentRawScan = data.raw_scan;
+        if (data.lan_url) document.getElementById('lan-url').textContent = data.lan_url;
+
+        const st = latestPreview.stats;
+        document.getElementById('st-oob').textContent = st.oob_iceblocks;
+        document.getElementById('st-comp').textContent = `${st.compression_ratio}x`;
+        document.getElementById('st-area').textContent = `${st.walkable_area_m2} m²`;
+        document.getElementById('st-sw').textContent = `${st.stations} / ${st.boundary_wall_segments}`;
+        drawAutomap();
+      } catch (e) {}
+    }
+
+    async function saveSimulatedScan() {
+      if (!currentRawScan) return;
+      await fetch('/api/scan', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(currentRawScan)
+      });
+      await fetchPreview();
+    }
+
+    // Interactive Desktop Simulator mouse handlers
+    canvas.addEventListener('pointerdown', (e) => {
+      if (simMode === 'view') return;
+      if (!currentRawScan) {
+        currentRawScan = {
+          schema_version: '1.0',
+          scan_id: 'desktop_sim',
+          coord_system: 'webxr_y_up',
+          floor_y: 0,
+          walkable: [],
+          oob_marks: [],
+          stations: []
+        };
+      }
+      const pt = screenToWorld(e.clientX, e.clientY);
+      // Convert Blender XY back to WebXR XZ: x = bx, z = -by
+      const wx = +pt.x.toFixed(3);
+      const wz = +(-pt.y).toFixed(3);
+
+      if (simMode === 'walk') {
+        isDrawing = true;
+        lastDrawWorld = pt;
+        currentRawScan.walkable.push({ x: wx, z: wz, r: parseFloat(inputs.rad.value), source: 'phone' });
+        saveSimulatedScan();
+      } else if (simMode === 'oob') {
+        currentRawScan.oob_marks = currentRawScan.oob_marks || [];
+        currentRawScan.oob_marks.push({
+          id: `oob_${currentRawScan.oob_marks.length + 1}`,
+          class: 'clutter',
+          center: [wx, wz],
+          size: [0.65, 0.65, 0.90],
+          yaw_rad: 0
+        });
+        saveSimulatedScan();
+      } else {
+        const sizes = { chair: [0.72, 0.72, 0.88], couch: [1.95, 0.90, 0.85] };
+        currentRawScan.stations = currentRawScan.stations || [];
+        currentRawScan.stations.push({
+          id: `station_${currentRawScan.stations.length + 1}`,
+          class: simMode,
+          center: [wx, wz],
+          size: sizes[simMode] || [0.8, 0.8, 0.85],
+          yaw_rad: 0
+        });
+        saveSimulatedScan();
+      }
+    });
+
+    canvas.addEventListener('pointermove', (e) => {
+      if (!isDrawing || simMode !== 'walk') return;
+      const pt = screenToWorld(e.clientX, e.clientY);
+      if (lastDrawWorld && Math.hypot(pt.x - lastDrawWorld.x, pt.y - lastDrawWorld.y) < 0.22) return;
+      lastDrawWorld = pt;
+      currentRawScan.walkable.push({
+        x: +pt.x.toFixed(3),
+        z: +(-pt.y).toFixed(3),
+        r: parseFloat(inputs.rad.value),
+        source: 'phone'
+      });
+      saveSimulatedScan();
+    });
+
+    window.addEventListener('pointerup', () => { isDrawing = false; });
+
+    document.getElementById('btn-sample').addEventListener('click', async () => {
+      await fetch('/api/load-sample', { method: 'POST' });
+      await fetchPreview();
+    });
+
+    document.getElementById('btn-clear').addEventListener('click', async () => {
+      currentRawScan = {
+        schema_version: '1.0',
+        scan_id: 'cleared',
+        coord_system: 'webxr_y_up',
+        floor_y: 0,
+        walkable: [],
+        oob_marks: [],
+        stations: []
+      };
+      await saveSimulatedScan();
+    });
+
+    document.getElementById('btn-push-blender').addEventListener('click', async () => {
+      const log = document.getElementById('blender-log');
+      const badge = document.getElementById('blender-badge');
+      log.textContent = 'Sending parameterized blockout to Blender 5.2 (:9876)...';
+      try {
+        const res = await fetch('/api/push-blender', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(getParams())
+        });
+        const data = await res.json();
+        if (data.ok) {
+          badge.textContent = 'Connected';
+          badge.className = 'badge ok';
+          log.textContent = JSON.stringify(data.result, null, 2);
+        } else {
+          badge.textContent = 'Offline';
+          badge.className = 'badge err';
+          log.textContent = data.error || 'Could not connect to Blender :9876';
+        }
+      } catch (err) {
+        badge.textContent = 'Error';
+        badge.className = 'badge err';
+        log.textContent = err.message;
+      }
+    });
+
+    resizeCanvas();
+    fetchPreview();
+    setInterval(() => {
+      if (!isDrawing) fetchPreview();
+    }, 2000);
+  </script>
+</body>
+</html>

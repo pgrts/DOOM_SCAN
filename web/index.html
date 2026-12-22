@@ -1,0 +1,907 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>DOOM_SCAN — Pixel 8a WebXR Scanner</title>
+  <style>
+    :root {
+      --bg: #090d11;
+      --panel: rgba(11, 17, 24, 0.84);
+      --border: rgba(102, 232, 255, 0.28);
+      --walk: #2dff88;
+      --ice: #5ce1ff;
+      --station: #ffb84d;
+      --danger: #ff5d73;
+      --text: #e9f2f7;
+      --muted: #8fa6b8;
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--bg);
+      color: var(--text);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+    }
+    canvas.webgl-layer {
+      position: fixed;
+      inset: 0;
+      z-index: 1;
+    }
+
+    /* Pre-AR landing view */
+    #landing {
+      position: fixed;
+      inset: 0;
+      z-index: 5;
+      overflow-y: auto;
+      padding: 20px 16px 110px;
+      background:
+        radial-gradient(circle at 18% 12%, rgba(92, 225, 255, 0.12), transparent 45%),
+        radial-gradient(circle at 82% 80%, rgba(45, 255, 136, 0.10), transparent 50%),
+        var(--bg);
+    }
+    .card {
+      max-width: 520px;
+      margin: 0 auto 14px;
+      background: rgba(15, 22, 31, 0.94);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+    }
+    h1 {
+      margin: 0 0 6px;
+      font-size: 20px;
+      letter-spacing: 0.06em;
+      color: var(--ice);
+    }
+    .sub {
+      margin: 0 0 12px;
+      font-size: 12px;
+      color: var(--muted);
+      line-height: 1.5;
+    }
+    .status-pill {
+      display: inline-block;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+      margin-bottom: 10px;
+      border: 1px solid currentColor;
+    }
+    .ok { color: var(--walk); }
+    .warn { color: var(--station); }
+    .err { color: var(--danger); }
+
+    .warn-box {
+      display: none;
+      background: rgba(255, 93, 115, 0.12);
+      border: 1px solid rgba(255, 93, 115, 0.45);
+      border-radius: 10px;
+      padding: 12px;
+      margin-bottom: 12px;
+      font-size: 12px;
+      line-height: 1.55;
+    }
+    .warn-box code {
+      display: block;
+      margin: 6px 0;
+      padding: 6px 8px;
+      background: rgba(0, 0, 0, 0.45);
+      border-radius: 6px;
+      color: var(--ice);
+      word-break: break-all;
+    }
+
+    .row {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+      align-items: center;
+      margin: 8px 0;
+    }
+    .field {
+      flex: 1;
+      min-width: 140px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .field input[type="range"] {
+      width: 100%;
+      accent-color: var(--walk);
+    }
+    .btn {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: rgba(92, 225, 255, 0.12);
+      color: var(--text);
+      border-radius: 8px;
+      padding: 10px 14px;
+      font: inherit;
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+    }
+    .btn-primary {
+      background: rgba(45, 255, 136, 0.18);
+      border-color: var(--walk);
+      color: var(--walk);
+    }
+    .btn-block { width: 100%; }
+
+    /* WebXR DOM Overlay HUD */
+    #xr-hud {
+      position: fixed;
+      inset: 0;
+      z-index: 20;
+      pointer-events: none;
+      display: none;
+      flex-direction: column;
+      justify-content: space-between;
+      padding: env(safe-area-inset-top, 10px) 10px env(safe-area-inset-bottom, 14px);
+    }
+    #xr-hud.active { display: flex; }
+
+    .hud-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 8px;
+      pointer-events: auto;
+    }
+    .hud-stats {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 8px 10px;
+      font-size: 12px;
+      line-height: 1.45;
+      min-width: 195px;
+    }
+    .hud-stats .line-walk { color: var(--walk); font-weight: 700; }
+    .hud-stats .line-reticle { color: var(--ice); font-size: 11px; }
+    .hud-stats .line-sync { color: var(--muted); font-size: 11px; }
+
+    #minimap {
+      width: 104px;
+      height: 104px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: rgba(7, 12, 18, 0.86);
+      flex-shrink: 0;
+    }
+
+    .hud-bottom {
+      pointer-events: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .tool-strip, .action-strip {
+      display: flex;
+      gap: 6px;
+      justify-content: center;
+      flex-wrap: wrap;
+    }
+    .pill {
+      appearance: none;
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      background: var(--panel);
+      color: var(--text);
+      border-radius: 8px;
+      padding: 9px 11px;
+      font: inherit;
+      font-size: 12px;
+      font-weight: 700;
+      min-width: 58px;
+    }
+    .pill.selected {
+      border-color: var(--walk);
+      background: rgba(45, 255, 136, 0.24);
+      color: var(--walk);
+    }
+    .pill.selected[data-tool="chair"],
+    .pill.selected[data-tool="couch"],
+    .pill.selected[data-tool="bed"] {
+      border-color: var(--station);
+      background: rgba(255, 184, 77, 0.24);
+      color: var(--station);
+    }
+    .pill.selected[data-tool="oob"] {
+      border-color: var(--ice);
+      background: rgba(92, 225, 255, 0.26);
+      color: var(--ice);
+    }
+    .act-btn {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: var(--panel);
+      color: var(--text);
+      border-radius: 8px;
+      padding: 8px 10px;
+      font: inherit;
+      font-size: 11px;
+      font-weight: 700;
+    }
+    .act-btn.danger { border-color: rgba(255, 93, 115, 0.6); color: var(--danger); }
+
+    /* Center AR crosshair hint */
+    #toast {
+      align-self: center;
+      background: rgba(9, 13, 17, 0.88);
+      border: 1px solid var(--ice);
+      color: var(--ice);
+      padding: 6px 12px;
+      border-radius: 999px;
+      font-size: 12px;
+      opacity: 0;
+      transition: opacity 0.2s ease;
+      pointer-events: none;
+    }
+    #toast.show { opacity: 1; }
+
+    /* Style Three.js ARButton cleanly */
+    #ARButton {
+      position: fixed !important;
+      bottom: 24px !important;
+      left: 50% !important;
+      transform: translateX(-50%) !important;
+      width: min(320px, calc(100% - 32px)) !important;
+      padding: 14px 18px !important;
+      border-radius: 12px !important;
+      border: 2px solid var(--walk) !important;
+      background: rgba(15, 36, 26, 0.96) !important;
+      color: var(--walk) !important;
+      font: 700 15px ui-monospace, monospace !important;
+      letter-spacing: 0.08em !important;
+      opacity: 1 !important;
+      z-index: 15 !important;
+    }
+  </style>
+</head>
+<body>
+  <div id="landing">
+    <div class="card">
+      <h1>DOOM_SCAN // PIXEL 8a WEBXR</h1>
+      <p class="sub">
+        Walk to carve <strong>walkable</strong> floor from the solid <strong>OOB iceblock</strong>.
+        Optionally tap surfaces (&ge; 4&Prime; high) to tag <strong>stations</strong> or explicit OOB.
+        Auto-syncs every 3s straight to your PC.
+      </p>
+      <div id="xr-status" class="status-pill warn">Checking WebXR ARCore support...</div>
+
+      <div id="insecure-help" class="warn-box">
+        <strong>WebXR needs a secure origin on Chrome Android.</strong><br />
+        On your Pixel 8a Chrome, enable the local LAN bypass once (no SSL certs needed):
+        <ol style="margin: 6px 0 6px 18px; padding: 0;">
+          <li>Open <code>chrome://flags/#unsafely-treat-insecure-origin-as-secure</code></li>
+          <li>Set to <strong>Enabled</strong> and paste this exact URL:
+            <code id="origin-copy"></code>
+          </li>
+          <li>Tap <strong>Relaunch</strong>, then reload this page.</li>
+        </ol>
+        <button id="btn-copy-origin" class="btn btn-block" type="button">Copy Origin URL</button>
+      </div>
+
+      <div class="row">
+        <div class="field">
+          Footprint Radius: <strong id="lbl-radius">0.34m</strong>
+          <input id="inp-radius" type="range" min="0.20" max="0.60" step="0.02" value="0.34" />
+        </div>
+        <div class="field">
+          Breadcrumb Step: <strong id="lbl-step">0.18m</strong>
+          <input id="inp-step" type="range" min="0.10" max="0.40" step="0.02" value="0.18" />
+        </div>
+      </div>
+
+      <div class="row">
+        <a class="btn btn-primary btn-block" href="/preview">Open PC Live DOOM Automap &amp; Simulator</a>
+      </div>
+    </div>
+
+    <div class="card">
+      <div style="font-size: 12px; color: var(--muted); line-height: 1.6;">
+        <strong style="color: var(--ice);">3-Label Capture Guide:</strong><br />
+        &bull; <span style="color: var(--walk);">WALKABLE</span>: Automatic 6DoF phone trail as you walk.<br />
+        &bull; <span style="color: var(--ice);">OOB ICEBLOCK</span>: Everything unwalked (&ge; 4&Prime; clutter/walls/furniture) stays solid OOB so zero compute is wasted.<br />
+        &bull; <span style="color: var(--station);">STATION</span>: Optional tap on chair / couch / bed when reticle locks.
+      </div>
+    </div>
+  </div>
+
+  <!-- WebXR DOM Overlay HUD -->
+  <div id="xr-hud">
+    <div class="hud-top">
+      <div class="hud-stats">
+        <div class="line-walk" id="hud-counts">WALK: 0 | STA: 0 | OOB: 0</div>
+        <div class="line-reticle" id="hud-reticle">Aim at floor to calibrate...</div>
+        <div class="line-sync" id="hud-sync">Sync: waiting for samples</div>
+      </div>
+      <canvas id="minimap" width="104" height="104"></canvas>
+    </div>
+
+    <div id="toast">Ready</div>
+
+    <div class="hud-bottom">
+      <div class="tool-strip" id="tool-strip">
+        <button class="pill selected" data-tool="walk" type="button">WALK</button>
+        <button class="pill" data-tool="chair" type="button">CHAIR</button>
+        <button class="pill" data-tool="couch" type="button">COUCH</button>
+        <button class="pill" data-tool="bed" type="button">BED</button>
+        <button class="pill" data-tool="oob" type="button">OOB</button>
+      </div>
+      <div class="action-strip">
+        <button class="act-btn" id="btn-floor" type="button">SET FLOOR</button>
+        <button class="act-btn" id="btn-undo" type="button">UNDO</button>
+        <button class="act-btn" id="btn-sync" type="button">SYNC NOW</button>
+        <button class="act-btn danger" id="btn-reset" type="button">RESET</button>
+        <button class="act-btn" id="btn-exit" type="button">EXIT AR</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+      }
+    }
+  </script>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { ARButton } from 'three/addons/webxr/ARButton.js';
+
+    const OOB_THRESHOLD_M = 0.1016; // 4 inches
+    const PRESETS = {
+      chair: { size: [0.72, 0.72, 0.88], color: 0xffb84d },
+      couch: { size: [1.95, 0.90, 0.85], color: 0xff9248 },
+      bed:   { size: [1.60, 2.05, 0.65], color: 0xff6bd6 },
+      oob:   { size: [0.55, 0.55, 0.90], color: 0x5ce1ff }
+    };
+
+    // UI Elements
+    const landing = document.getElementById('landing');
+    const xrHud = document.getElementById('xr-hud');
+    const xrStatus = document.getElementById('xr-status');
+    const insecureHelp = document.getElementById('insecure-help');
+    const originCopy = document.getElementById('origin-copy');
+    const hudCounts = document.getElementById('hud-counts');
+    const hudReticle = document.getElementById('hud-reticle');
+    const hudSync = document.getElementById('hud-sync');
+    const toastEl = document.getElementById('toast');
+    const minimapCanvas = document.getElementById('minimap');
+    const minimapCtx = minimapCanvas.getContext('2d');
+
+    const inpRadius = document.getElementById('inp-radius');
+    const inpStep = document.getElementById('inp-step');
+    const lblRadius = document.getElementById('lbl-radius');
+    const lblStep = document.getElementById('lbl-step');
+
+    let footprintRadius = parseFloat(inpRadius.value);
+    let breadcrumbStep = parseFloat(inpStep.value);
+    inpRadius.addEventListener('input', () => {
+      footprintRadius = parseFloat(inpRadius.value);
+      lblRadius.textContent = `${footprintRadius.toFixed(2)}m`;
+    });
+    inpStep.addEventListener('input', () => {
+      breadcrumbStep = parseFloat(inpStep.value);
+      lblStep.textContent = `${breadcrumbStep.toFixed(2)}m`;
+    });
+
+    // Prevent DOM Overlay HUD taps from triggering WebXR controller 'select'
+    xrHud.addEventListener('beforexrselect', (ev) => ev.preventDefault());
+
+    let toastTimer = null;
+    function showToast(msg) {
+      toastEl.textContent = msg;
+      toastEl.classList.add('show');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => toastEl.classList.remove('show'), 1800);
+    }
+
+    // Check Secure Context + WebXR availability
+    originCopy.textContent = window.location.origin;
+    document.getElementById('btn-copy-origin').addEventListener('click', () => {
+      navigator.clipboard?.writeText(window.location.origin).then(() => {
+        document.getElementById('btn-copy-origin').textContent = 'Copied!';
+      }).catch(() => {});
+    });
+
+    if (!window.isSecureContext) {
+      xrStatus.textContent = 'Insecure HTTP origin — enable Chrome flag below';
+      xrStatus.className = 'status-pill err';
+      insecureHelp.style.display = 'block';
+    } else if ('xr' in navigator) {
+      navigator.xr.isSessionSupported('immersive-ar').then((supported) => {
+        if (supported) {
+          xrStatus.textContent = 'WebXR ARCore Ready — tap START AR below';
+          xrStatus.className = 'status-pill ok';
+        } else {
+          xrStatus.textContent = 'No ARCore WebXR on this browser — use PC Automap Preview';
+          xrStatus.className = 'status-pill warn';
+        }
+      }).catch(() => {
+        xrStatus.textContent = 'WebXR check failed — use PC Automap Preview';
+        xrStatus.className = 'status-pill warn';
+      });
+    } else {
+      xrStatus.textContent = 'Desktop / Non-WebXR Browser — use PC Automap Preview';
+      xrStatus.className = 'status-pill warn';
+    }
+
+    // Three.js AR Scene Setup
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.01, 30);
+    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.xr.enabled = true;
+    renderer.domElement.classList.add('webgl-layer');
+    document.body.appendChild(renderer.domElement);
+
+    const arButton = ARButton.createButton(renderer, {
+      requiredFeatures: ['hit-test'],
+      optionalFeatures: ['local-floor', 'dom-overlay'],
+      domOverlay: { root: xrHud }
+    });
+    document.body.appendChild(arButton);
+
+    // Lighting for 3D markers
+    const hemi = new THREE.HemisphereLight(0xdff8ff, 0x223344, 1.2);
+    scene.add(hemi);
+
+    // Reticle ring + center dot
+    const reticleGroup = new THREE.Group();
+    const reticleRingMat = new THREE.MeshBasicMaterial({ color: 0x2dff88, side: THREE.DoubleSide });
+    const reticleRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.07, 0.10, 28).rotateX(-Math.PI / 2),
+      reticleRingMat
+    );
+    const reticleDot = new THREE.Mesh(
+      new THREE.CircleGeometry(0.018, 16).rotateX(-Math.PI / 2),
+      reticleRingMat
+    );
+    reticleGroup.add(reticleRing, reticleDot);
+    reticleGroup.matrixAutoUpdate = false;
+    reticleGroup.visible = false;
+    scene.add(reticleGroup);
+
+    const markersGroup = new THREE.Group();
+    scene.add(markersGroup);
+
+    const walkableDiscGeo = new THREE.CircleGeometry(0.16, 16).rotateX(-Math.PI / 2);
+    const walkableDiscMat = new THREE.MeshBasicMaterial({
+      color: 0x2dff88,
+      transparent: true,
+      opacity: 0.42,
+      side: THREE.DoubleSide
+    });
+
+    // Scan State
+    function freshScanData() {
+      return {
+        schema_version: '1.0',
+        scan_id: 'pixel8a_live',
+        coord_system: 'webxr_y_up',
+        floor_y: null,
+        oob_height_threshold_m: OOB_THRESHOLD_M,
+        walkable: [],
+        oob_marks: [],
+        stations: []
+      };
+    }
+
+    let scanData = freshScanData();
+    let activeTool = 'walk';
+    let lastWalkPos = null;
+    let currentViewerPos = new THREE.Vector3();
+    let currentViewerYaw = 0;
+    let lastReticlePos = new THREE.Vector3();
+    let reticleValid = false;
+    let hitTestSource = null;
+    let hitTestRequested = false;
+    let sessionStartMs = 0;
+    let dirty = false;
+    let syncCount = 0;
+    let syncing = false;
+    const undoStack = []; // { type: 'station'|'oob'|'brush', mesh }
+
+    function extractYaw(quat) {
+      // Forward vector in WebXR is (0, 0, -1)
+      const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(quat);
+      return Math.atan2(-fwd.x, -fwd.z);
+    }
+
+    function updateHudCounts() {
+      hudCounts.textContent =
+        `WALK: ${scanData.walkable.length} | STA: ${scanData.stations.length} | OOB: ${scanData.oob_marks.length}`;
+    }
+
+    function addWalkableMarker(x, floorY, z) {
+      const disc = new THREE.Mesh(walkableDiscGeo, walkableDiscMat);
+      disc.position.set(x, floorY + 0.015, z);
+      markersGroup.add(disc);
+      return disc;
+    }
+
+    function addBoxMarker(pos, size, yaw, colorHex) {
+      const [sx, sy, sz] = size;
+      // In WebXR Y-up: X = width, Y = height (sz), Z = depth (sy)
+      const geo = new THREE.BoxGeometry(sx, sz, sy);
+      const fill = new THREE.Mesh(
+        geo,
+        new THREE.MeshBasicMaterial({ color: colorHex, transparent: true, opacity: 0.25 })
+      );
+      const wire = new THREE.LineSegments(
+        new THREE.EdgesGeometry(geo),
+        new THREE.LineBasicMaterial({ color: colorHex })
+      );
+      const group = new THREE.Group();
+      group.add(fill, wire);
+      group.position.set(pos.x, pos.y + sz * 0.5, pos.z);
+      group.rotation.y = yaw;
+      markersGroup.add(group);
+      return group;
+    }
+
+    function drawMinimap() {
+      const w = minimapCanvas.width;
+      const h = minimapCanvas.height;
+      minimapCtx.clearRect(0, 0, w, h);
+
+      // Subtle grid
+      minimapCtx.strokeStyle = 'rgba(92,225,255,0.12)';
+      minimapCtx.lineWidth = 1;
+      for (let i = 26; i < w; i += 26) {
+        minimapCtx.beginPath();
+        minimapCtx.moveTo(i, 0); minimapCtx.lineTo(i, h);
+        minimapCtx.moveTo(0, i); minimapCtx.lineTo(w, i);
+        minimapCtx.stroke();
+      }
+
+      const pts = scanData.walkable;
+      if (!pts.length && !scanData.stations.length) return;
+
+      // Auto-scale around current viewer or bounds
+      let minX = currentViewerPos.x - 1.5, maxX = currentViewerPos.x + 1.5;
+      let minZ = currentViewerPos.z - 1.5, maxZ = currentViewerPos.z + 1.5;
+      for (const p of pts) {
+        if (p.x < minX) minX = p.x;
+        if (p.x > maxX) maxX = p.x;
+        if (p.z < minZ) minZ = p.z;
+        if (p.z > maxZ) maxZ = p.z;
+      }
+      const span = Math.max(maxX - minX, maxZ - minZ, 3.0) + 1.0;
+      const cx = 0.5 * (minX + maxX);
+      const cz = 0.5 * (minZ + maxZ);
+      const scale = (w - 14) / span;
+      const toX = (x) => w * 0.5 + (x - cx) * scale;
+      const toY = (z) => h * 0.5 + (z - cz) * scale;
+
+      // Walkable footprint blobs
+      minimapCtx.fillStyle = 'rgba(45, 255, 136, 0.35)';
+      for (const p of pts) {
+        minimapCtx.beginPath();
+        minimapCtx.arc(toX(p.x), toY(p.z), Math.max(2.5, (p.r || footprintRadius) * scale), 0, Math.PI * 2);
+        minimapCtx.fill();
+      }
+      // Explicit OOB marks
+      minimapCtx.fillStyle = '#5ce1ff';
+      for (const o of scanData.oob_marks) {
+        minimapCtx.fillRect(toX(o.center[0]) - 3, toY(o.center[1]) - 3, 6, 6);
+      }
+      // Stations
+      minimapCtx.fillStyle = '#ffb84d';
+      for (const s of scanData.stations) {
+        minimapCtx.fillRect(toX(s.center[0]) - 3.5, toY(s.center[1]) - 3.5, 7, 7);
+      }
+      // Live phone position
+      minimapCtx.fillStyle = '#ffffff';
+      minimapCtx.beginPath();
+      minimapCtx.arc(toX(currentViewerPos.x), toY(currentViewerPos.z), 3.2, 0, Math.PI * 2);
+      minimapCtx.fill();
+    }
+
+    // Tool Strip Selection
+    document.getElementById('tool-strip').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-tool]');
+      if (!btn) return;
+      activeTool = btn.dataset.tool;
+      document.querySelectorAll('#tool-strip .pill').forEach((p) => p.classList.remove('selected'));
+      btn.classList.add('selected');
+      showToast(activeTool === 'walk'
+        ? 'WALK mode: walk to carve floor (tap paints floor)'
+        : `TAP reticle to drop ${activeTool.toUpperCase()}`);
+    });
+
+    // HUD Actions
+    document.getElementById('btn-floor').addEventListener('click', () => {
+      if (!reticleValid) {
+        showToast('Aim at the floor until reticle appears');
+        return;
+      }
+      scanData.floor_y = +lastReticlePos.y.toFixed(3);
+      dirty = true;
+      showToast(`Floor calibrated: Y=${scanData.floor_y.toFixed(2)}m`);
+    });
+
+    document.getElementById('btn-undo').addEventListener('click', () => {
+      const last = undoStack.pop();
+      if (!last) {
+        showToast('Nothing to undo');
+        return;
+      }
+      if (last.mesh) markersGroup.remove(last.mesh);
+      if (last.type === 'station') scanData.stations.pop();
+      else if (last.type === 'oob') scanData.oob_marks.pop();
+      else if (last.type === 'brush') scanData.walkable.pop();
+      dirty = true;
+      updateHudCounts();
+      drawMinimap();
+      showToast(`Undid ${last.type}`);
+    });
+
+    let resetArmed = false;
+    document.getElementById('btn-reset').addEventListener('click', () => {
+      if (!resetArmed) {
+        resetArmed = true;
+        showToast('Tap RESET again to clear scan');
+        setTimeout(() => { resetArmed = false; }, 2500);
+        return;
+      }
+      resetArmed = false;
+      scanData = freshScanData();
+      lastWalkPos = null;
+      undoStack.length = 0;
+      while (markersGroup.children.length) markersGroup.remove(markersGroup.children[0]);
+      dirty = true;
+      updateHudCounts();
+      drawMinimap();
+      syncToServer(true);
+      showToast('Scan cleared');
+    });
+
+    document.getElementById('btn-sync').addEventListener('click', () => syncToServer(true));
+
+    document.getElementById('btn-exit').addEventListener('click', () => {
+      const session = renderer.xr.getSession();
+      if (session) session.end();
+    });
+
+    // XR Tap Controller
+    const controller = renderer.xr.getController(0);
+    controller.addEventListener('select', () => {
+      if (!reticleValid) return;
+      const p = lastReticlePos.clone();
+      const baseFloor = scanData.floor_y ?? p.y;
+
+      if (activeTool === 'walk') {
+        // Manual floor brush tap to reach open corners without stepping there
+        const elev = p.y - baseFloor;
+        if (elev >= OOB_THRESHOLD_M) {
+          showToast(`Surface is +${(elev / 0.0254).toFixed(1)}" (>=4" OOB) — switch tool or aim lower`);
+          return;
+        }
+        scanData.walkable.push({
+          x: +p.x.toFixed(3),
+          z: +p.z.toFixed(3),
+          y: +p.y.toFixed(3),
+          r: +footprintRadius.toFixed(2),
+          t: +((performance.now() - sessionStartMs) / 1000).toFixed(2),
+          source: 'brush'
+        });
+        const m = addWalkableMarker(p.x, p.y, p.z);
+        undoStack.push({ type: 'brush', mesh: m });
+        dirty = true;
+        updateHudCounts();
+        drawMinimap();
+        return;
+      }
+
+      const preset = PRESETS[activeTool];
+      if (!preset) return;
+
+      if (activeTool === 'oob') {
+        const id = `oob_${scanData.oob_marks.length + 1}`;
+        scanData.oob_marks.push({
+          id,
+          class: 'clutter',
+          center: [+p.x.toFixed(3), +p.z.toFixed(3)],
+          y: +p.y.toFixed(3),
+          size: preset.size,
+          yaw_rad: +currentViewerYaw.toFixed(3)
+        });
+        const m = addBoxMarker(p, preset.size, currentViewerYaw, preset.color);
+        undoStack.push({ type: 'oob', mesh: m });
+        showToast(`Tagged OOB block #${scanData.oob_marks.length}`);
+      } else {
+        const id = `station_${scanData.stations.length + 1}`;
+        scanData.stations.push({
+          id,
+          class: activeTool,
+          center: [+p.x.toFixed(3), +p.z.toFixed(3)],
+          y: +baseFloor.toFixed(3),
+          size: preset.size,
+          yaw_rad: +currentViewerYaw.toFixed(3)
+        });
+        const m = addBoxMarker(
+          new THREE.Vector3(p.x, baseFloor, p.z),
+          preset.size,
+          currentViewerYaw,
+          preset.color
+        );
+        undoStack.push({ type: 'station', mesh: m });
+        showToast(`Tagged ${activeTool.toUpperCase()} #${scanData.stations.length}`);
+      }
+      dirty = true;
+      updateHudCounts();
+      drawMinimap();
+    });
+    scene.add(controller);
+
+    // Sync loop to PC server
+    async function syncToServer(force = false) {
+      if (syncing) return;
+      if (!force && !dirty) return;
+      if (!force && !scanData.walkable.length && !scanData.stations.length && !scanData.oob_marks.length) return;
+
+      syncing = true;
+      const t0 = performance.now();
+      hudSync.textContent = 'Syncing to PC...';
+      try {
+        const payload = {
+          ...scanData,
+          floor_y: scanData.floor_y ?? 0.0
+        };
+        const res = await fetch('/api/scan', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const body = await res.json();
+        syncCount += 1;
+        dirty = false;
+        const ms = Math.round(performance.now() - t0);
+        const iceblocks = body?.stats?.oob_iceblocks ?? '?';
+        hudSync.textContent = `SYNC #${syncCount} (${ms}ms) • ${iceblocks} OOB blocks`;
+        if (force) showToast(`Synced! ${iceblocks} OOB iceblocks`);
+      } catch (err) {
+        hudSync.textContent = `Sync err: ${err.message}`;
+      } finally {
+        syncing = false;
+      }
+    }
+
+    setInterval(() => syncToServer(false), 3000);
+
+    // Session lifecycle hooks
+    renderer.xr.addEventListener('sessionstart', () => {
+      landing.style.display = 'none';
+      xrHud.classList.add('active');
+      sessionStartMs = performance.now();
+      hitTestSource = null;
+      hitTestRequested = false;
+      showToast('AR Active — walk around to carve floor');
+
+      const session = renderer.xr.getSession();
+      session.addEventListener('end', () => {
+        hitTestSource = null;
+        hitTestRequested = false;
+        reticleValid = false;
+        reticleGroup.visible = false;
+        xrHud.classList.remove('active');
+        landing.style.display = 'block';
+        syncToServer(true);
+      });
+    });
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    // Main WebXR Animation Loop
+    const tmpPos = new THREE.Vector3();
+    const tmpQuat = new THREE.Quaternion();
+    const tmpScale = new THREE.Vector3();
+    const tmpNormal = new THREE.Vector3();
+
+    renderer.setAnimationLoop((timestamp, frame) => {
+      if (frame) {
+        const refSpace = renderer.xr.getReferenceSpace();
+        const session = renderer.xr.getSession();
+
+        if (!hitTestRequested && session) {
+          hitTestRequested = true;
+          session.requestReferenceSpace('viewer').then((viewerSpace) => {
+            return session.requestHitTestSource({ space: viewerSpace });
+          }).then((src) => {
+            hitTestSource = src;
+          }).catch(() => {});
+        }
+
+        // 1. Read exact 6DoF ARCore viewer pose
+        const viewerPose = refSpace ? frame.getViewerPose(refSpace) : null;
+        if (viewerPose) {
+          const t = viewerPose.transform;
+          currentViewerPos.set(t.position.x, t.position.y, t.position.z);
+          tmpQuat.set(t.orientation.x, t.orientation.y, t.orientation.z, t.orientation.w);
+          currentViewerYaw = extractYaw(tmpQuat);
+
+          // Log walkable phone footprint every breadcrumbStep meters
+          const dist = lastWalkPos
+            ? Math.hypot(currentViewerPos.x - lastWalkPos.x, currentViewerPos.z - lastWalkPos.z)
+            : 999;
+
+          if (dist >= breadcrumbStep) {
+            const floorEst = scanData.floor_y ?? (currentViewerPos.y - 1.25);
+            scanData.walkable.push({
+              x: +currentViewerPos.x.toFixed(3),
+              z: +currentViewerPos.z.toFixed(3),
+              y: +floorEst.toFixed(3),
+              r: +footprintRadius.toFixed(2),
+              t: +((performance.now() - sessionStartMs) / 1000).toFixed(2),
+              source: 'phone'
+            });
+            lastWalkPos = currentViewerPos.clone();
+            addWalkableMarker(currentViewerPos.x, floorEst, currentViewerPos.z);
+            dirty = true;
+            updateHudCounts();
+            drawMinimap();
+          }
+        }
+
+        // 2. Hit-test reticle + 4-inch OOB height feedback
+        if (hitTestSource && refSpace) {
+          const hits = frame.getHitTestResults(hitTestSource);
+          if (hits.length > 0) {
+            const pose = hits[0].getPose(refSpace);
+            if (pose) {
+              reticleGroup.visible = true;
+              reticleGroup.matrix.fromArray(pose.transform.matrix);
+              reticleGroup.matrix.decompose(tmpPos, tmpQuat, tmpScale);
+              lastReticlePos.copy(tmpPos);
+              reticleValid = true;
+
+              // Auto-calibrate floor_y using the lowest upward-facing horizontal surface seen
+              tmpNormal.set(0, 1, 0).applyQuaternion(tmpQuat);
+              const isHorizontal = tmpNormal.y > 0.85;
+              if (isHorizontal && (scanData.floor_y === null || tmpPos.y < scanData.floor_y - 0.04)) {
+                scanData.floor_y = +tmpPos.y.toFixed(3);
+              }
+
+              const elevM = scanData.floor_y !== null ? (tmpPos.y - scanData.floor_y) : 0;
+              const elevIn = elevM / 0.0254;
+              const isOobHeight = elevM >= OOB_THRESHOLD_M;
+              reticleRingMat.color.setHex(isOobHeight ? 0x5ce1ff : 0x2dff88);
+              hudReticle.textContent = isOobHeight
+                ? `Reticle +${elevIn.toFixed(1)}" (>=4" OOB/STATION)`
+                : `Reticle +${Math.max(0, elevIn).toFixed(1)}" (FLOOR)`;
+            }
+          } else {
+            reticleGroup.visible = false;
+            reticleValid = false;
+            hudReticle.textContent = 'Move phone gently to lock surface...';
+          }
+        }
+      }
+
+      renderer.render(scene, camera);
+    });
+  </script>
+</body>
+</html>
