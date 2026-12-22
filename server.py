@@ -28,6 +28,7 @@ from urllib.parse import parse_qs, urlparse
 from blender_bridge import BlenderBridgeError, push_doom_blockout
 from doom_core import (
     BlockoutParams,
+    apply_scan_delta,
     generate_sample_apartment_scan,
     normalize_scan,
     solve_blockout,
@@ -83,6 +84,8 @@ def parse_blockout_params(mapping: dict[str, Any]) -> BlockoutParams:
         curb_height=float(get_val("curb_height", 0.1016)),
         ceiling_height=float(get_val("ceiling_height", 2.60)),
         include_ceiling=to_bool(get_val("include_ceiling", False)),
+        include_colliders=to_bool(get_val("include_colliders", True)),
+        include_hide_zones=to_bool(get_val("include_hide_zones", False)),
         station_mode=str(get_val("station_mode", "separate")),
         oob_mode=str(get_val("oob_mode", "iceblock")),
         lod=int(get_val("lod", 1)),
@@ -118,23 +121,28 @@ class ScanServerState:
 
         self.scan_path.parent.mkdir(parents=True, exist_ok=True)
 
+    def _empty_scan(self) -> dict[str, Any]:
+        return {
+            "schema_version": "1.1",
+            "scan_id": "empty",
+            "coord_system": "webxr_y_up",
+            "floor_y": 0.0,
+            "walkable": [],
+            "oob_marks": [],
+            "stations": [],
+            "furniture": [],
+            "sectors": [],
+        }
+
     def read_raw_scan(self) -> dict[str, Any]:
         with self.lock:
             if not self.scan_path.exists():
-                return {
-                    "schema_version": "1.0",
-                    "scan_id": "empty",
-                    "coord_system": "webxr_y_up",
-                    "floor_y": 0.0,
-                    "walkable": [],
-                    "oob_marks": [],
-                    "stations": [],
-                }
+                return self._empty_scan()
             return json.loads(self.scan_path.read_text(encoding="utf-8"))
 
     def write_raw_scan(self, data: dict[str, Any]) -> dict[str, Any]:
         enriched = dict(data)
-        enriched.setdefault("schema_version", "1.0")
+        enriched.setdefault("schema_version", "1.1")
         enriched.setdefault("coord_system", "webxr_y_up")
         enriched["updated_at"] = datetime.now(timezone.utc).isoformat()
         tmp_path = self.scan_path.with_suffix(".json.tmp")
@@ -144,6 +152,21 @@ class ScanServerState:
             tmp_path.replace(self.scan_path)
             self.sync_counter += 1
         return enriched
+
+    def apply_delta_and_save(self, delta: dict[str, Any]) -> dict[str, Any]:
+        with self.lock:
+            existing = (
+                json.loads(self.scan_path.read_text(encoding="utf-8"))
+                if self.scan_path.exists()
+                else self._empty_scan()
+            )
+            merged = apply_scan_delta(existing, delta)
+            merged["updated_at"] = datetime.now(timezone.utc).isoformat()
+            tmp_path = self.scan_path.with_suffix(".json.tmp")
+            tmp_path.write_text(json.dumps(merged, indent=2), encoding="utf-8")
+            tmp_path.replace(self.scan_path)
+            self.sync_counter += 1
+            return merged
 
     def trigger_live_blender_async(self, params: BlockoutParams | None = None) -> None:
         if not self.live_blender:
@@ -180,7 +203,6 @@ class ScanServerState:
 def make_handler(state: ScanServerState) -> type[BaseHTTPRequestHandler]:
     class DoomScanHandler(BaseHTTPRequestHandler):
         def log_message(self, fmt: str, *args: Any) -> None:
-            # Keep terminal output focused on scan syncs and errors
             if args and str(args[1]).startswith(("4", "5")):
                 super().log_message(fmt, *args)
 
@@ -248,6 +270,23 @@ def make_handler(state: ScanServerState) -> type[BaseHTTPRequestHandler]:
                 self._send_json(200, state.read_raw_scan())
                 return
 
+            if path == "/api/colliders":
+                qs = parse_qs(parsed.query)
+                params = parse_blockout_params(qs) if qs else state.default_params
+                raw_scan = state.read_raw_scan()
+                solved = solve_blockout(normalize_scan(raw_scan), params)
+                prev = solved.to_preview_dict()
+                self._send_json(
+                    200,
+                    {
+                        "ok": True,
+                        "stats": prev["stats"],
+                        "colliders": prev["colliders"],
+                        "hide_pockets": prev["hide_pockets"],
+                    },
+                )
+                return
+
             if path == "/api/preview":
                 qs = parse_qs(parsed.query)
                 params = parse_blockout_params(qs) if qs else state.default_params
@@ -270,6 +309,28 @@ def make_handler(state: ScanServerState) -> type[BaseHTTPRequestHandler]:
             parsed = urlparse(self.path)
             path = parsed.path
 
+            if path == "/api/scan/delta":
+                try:
+                    delta = self._read_json_body()
+                except Exception as exc:
+                    self._send_json(400, {"ok": False, "error": f"Invalid JSON: {exc}"})
+                    return
+
+                saved = state.apply_delta_and_save(delta)
+                solved = solve_blockout(normalize_scan(saved), state.default_params)
+                stats = solved.stats()
+                ar_feedback = solved.to_ar_feedback_dict()
+                appended = len(delta.get("walkable_append", []) or [])
+                print(
+                    f"[DELTA #{state.sync_counter}] +{appended} pts "
+                    f"(total {len(saved.get('walkable', []))} | {stats['walkable_area_m2']}m²) | "
+                    f"Walls: {stats['boundary_wall_segments']} | OOB: {stats['oob_iceblocks']} | "
+                    f"Colliders: {stats['compound_colliders']}"
+                )
+                state.trigger_live_blender_async()
+                self._send_json(200, {"ok": True, "stats": stats, "ar": ar_feedback})
+                return
+
             if path in ("/api/scan", "/scan"):
                 try:
                     data = self._read_json_body()
@@ -284,10 +345,13 @@ def make_handler(state: ScanServerState) -> type[BaseHTTPRequestHandler]:
                     f"[SYNC #{state.sync_counter}] "
                     f"Walkable: {len(saved.get('walkable', []))} pts ({stats['walkable_area_m2']}m²) | "
                     f"OOB iceblocks: {stats['oob_iceblocks']} ({stats['compression_ratio']}x) | "
-                    f"Stations: {stats['stations']}"
+                    f"Stations: {stats['stations']} | Sectors: {stats['height_sectors']}"
                 )
                 state.trigger_live_blender_async()
-                self._send_json(200, {"ok": True, "stats": stats})
+                self._send_json(
+                    200,
+                    {"ok": True, "stats": stats, "ar": solved.to_ar_feedback_dict()},
+                )
                 return
 
             if path == "/api/load-sample":
@@ -300,7 +364,8 @@ def make_handler(state: ScanServerState) -> type[BaseHTTPRequestHandler]:
                 stats = solved.stats()
                 print(
                     f"[SAMPLE LOADED] Walkable: {len(saved['walkable'])} pts | "
-                    f"OOB iceblocks: {stats['oob_iceblocks']} | Stations: {stats['stations']}"
+                    f"OOB iceblocks: {stats['oob_iceblocks']} | "
+                    f"Colliders: {stats['compound_colliders']} | Hide pockets: {stats['hide_pockets']}"
                 )
                 state.trigger_live_blender_async()
                 self._send_json(200, {"ok": True, "stats": stats})
@@ -311,7 +376,6 @@ def make_handler(state: ScanServerState) -> type[BaseHTTPRequestHandler]:
                     body = self._read_json_body()
                     params = parse_blockout_params(body) if body else state.default_params
                     if not state.scan_path.exists():
-                        # Seed sample scan if user clicked push before scanning
                         state.write_raw_scan(generate_sample_apartment_scan())
                     result = push_doom_blockout(
                         scan_path=state.scan_path,
@@ -411,12 +475,12 @@ def main(argv: list[str] | None = None) -> None:
         server.socket = ctx.wrap_socket(server.socket, server_side=True)
 
     print("=" * 68)
-    print("  DOOM_SCAN LOCAL SERVER READY")
+    print("  DOOM_SCAN LOCAL SERVER READY (DROP 1: AR WIREFRAME + COLLIDERS)")
     print("=" * 68)
-    print(f"  PC Automap & Blender Push : {scheme}://localhost:{args.port}/preview")
-    print(f"  Pixel 8a WebXR Scanner    : {lan_url}")
-    print(f"  Scan JSON Output          : {state.scan_path}")
-    print(f"  Live Blender Push (:9876) : {'ON' if args.live_blender else 'OFF (use --live-blender or /preview button)'}")
+    print(f"  PC Automap & 3D Ferret Sim : {scheme}://localhost:{args.port}/preview")
+    print(f"  Pixel 8a WebXR Scanner     : {lan_url}")
+    print(f"  Scan JSON Output           : {state.scan_path}")
+    print(f"  Live Blender Push (:9876)  : {'ON' if args.live_blender else 'OFF (use --live-blender or /preview button)'}")
     if not args.https:
         print("-" * 68)
         print("  PIXEL 8a CHROME ONE-TIME SETUP (same Wi-Fi):")

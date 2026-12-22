@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>DOOM_SCAN — Live Automap &amp; Blender 5.2 Control</title>
+  <title>DOOM_SCAN — Automap, 3D Ferret &amp; Grapple Physics Sandbox</title>
   <style>
     :root {
       --bg: #080c10;
@@ -13,6 +13,7 @@
       --walk: #2dff88;
       --ice: #5ce1ff;
       --station: #ffb84d;
+      --sector: #c77dff;
       --danger: #ff5d73;
       --text: #e8f1f6;
       --muted: #8ea6b8;
@@ -27,14 +28,14 @@
     }
     .layout {
       display: grid;
-      grid-template-columns: 1fr 370px;
+      grid-template-columns: 1fr 375px;
       height: 100vh;
     }
-    @media (max-width: 960px) {
+    @media (max-width: 980px) {
       .layout { grid-template-columns: 1fr; height: auto; }
-      .map-pane { height: 60vh; }
+      .main-pane { height: 68vh; }
     }
-    .map-pane {
+    .main-pane {
       position: relative;
       display: flex;
       flex-direction: column;
@@ -42,66 +43,92 @@
       border-right: 1px solid var(--border);
       overflow: hidden;
     }
-    .map-toolbar {
+    .toolbar {
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 8px;
-      padding: 10px 14px;
+      padding: 8px 12px;
       background: var(--panel);
       border-bottom: 1px solid var(--border);
       flex-wrap: wrap;
     }
     .brand {
-      font-size: 14px;
+      font-size: 13px;
       font-weight: 800;
       letter-spacing: 0.08em;
       color: var(--ice);
     }
-    .canvas-wrap {
+    .tab-group, .row {
+      display: flex;
+      gap: 5px;
+      flex-wrap: wrap;
+      align-items: center;
+    }
+    .viewport-wrap {
       position: relative;
       flex: 1;
       overflow: hidden;
     }
-    #automap {
+    #automap, #sandbox3d {
+      position: absolute;
+      inset: 0;
       width: 100%;
       height: 100%;
-      display: block;
-      cursor: crosshair;
     }
-    .legend {
+    #automap { cursor: crosshair; }
+    #sandbox3d { display: none; }
+
+    .subbar {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+      align-items: center;
+      padding: 7px 12px;
+      background: #0b1118;
+      border-bottom: 1px solid rgba(92, 225, 255, 0.16);
+      font-size: 11px;
+    }
+    .overlay-hud {
       position: absolute;
       bottom: 12px;
       left: 12px;
-      background: rgba(8, 12, 16, 0.86);
+      right: 12px;
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-end;
+      gap: 10px;
+      pointer-events: none;
+      z-index: 6;
+    }
+    .hud-chip {
+      background: rgba(8, 12, 16, 0.88);
       border: 1px solid var(--border);
       border-radius: 8px;
       padding: 7px 10px;
       font-size: 11px;
-      display: flex;
-      gap: 12px;
-      flex-wrap: wrap;
-      pointer-events: none;
+      line-height: 1.45;
+      pointer-events: auto;
     }
     .dot { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 5px; vertical-align: middle; }
 
     .sidebar {
       overflow-y: auto;
-      padding: 14px;
+      padding: 12px;
       background: var(--panel);
       display: flex;
       flex-direction: column;
-      gap: 12px;
+      gap: 10px;
     }
     .box {
       background: var(--panel-2);
       border: 1px solid var(--border);
       border-radius: 10px;
-      padding: 12px;
+      padding: 11px;
     }
     .box h2 {
       margin: 0 0 8px;
-      font-size: 12px;
+      font-size: 11px;
       letter-spacing: 0.08em;
       text-transform: uppercase;
       color: var(--ice);
@@ -109,27 +136,28 @@
     .stat-grid {
       display: grid;
       grid-template-columns: 1fr 1fr;
-      gap: 8px;
+      gap: 7px;
       font-size: 12px;
     }
     .stat {
       background: rgba(0, 0, 0, 0.28);
       border-radius: 7px;
-      padding: 7px 9px;
+      padding: 6px 8px;
     }
     .stat .k { color: var(--muted); font-size: 10px; text-transform: uppercase; }
-    .stat .v { font-size: 15px; font-weight: 800; margin-top: 2px; }
+    .stat .v { font-size: 14px; font-weight: 800; margin-top: 2px; }
     .v.walk { color: var(--walk); }
     .v.ice { color: var(--ice); }
     .v.sta { color: var(--station); }
+    .v.sec { color: var(--sector); }
 
     label.ctrl {
       display: flex;
       flex-direction: column;
-      gap: 4px;
+      gap: 3px;
       font-size: 11px;
       color: var(--muted);
-      margin-bottom: 8px;
+      margin-bottom: 7px;
     }
     label.ctrl .top { display: flex; justify-content: space-between; color: var(--text); }
     input[type="range"] { width: 100%; accent-color: var(--ice); }
@@ -138,18 +166,17 @@
       color: var(--text);
       border: 1px solid var(--border);
       border-radius: 6px;
-      padding: 6px 8px;
+      padding: 5px 7px;
       font: inherit;
-      font-size: 12px;
+      font-size: 11px;
     }
-    .row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
     .btn {
       appearance: none;
       border: 1px solid var(--border);
       background: rgba(92, 225, 255, 0.10);
       color: var(--text);
       border-radius: 7px;
-      padding: 7px 10px;
+      padding: 6px 9px;
       font: inherit;
       font-size: 11px;
       font-weight: 700;
@@ -157,28 +184,29 @@
     }
     .btn:hover { background: rgba(92, 225, 255, 0.20); }
     .btn-green { border-color: var(--walk); background: rgba(45, 255, 136, 0.16); color: var(--walk); }
-    .btn-green:hover { background: rgba(45, 255, 136, 0.28); }
     .btn-amber { border-color: var(--station); background: rgba(255, 184, 77, 0.15); color: var(--station); }
+    .btn-purple { border-color: var(--sector); background: rgba(199, 125, 255, 0.15); color: var(--sector); }
     .btn-danger { border-color: rgba(255, 93, 115, 0.55); color: var(--danger); }
-    .btn.active { border-color: var(--walk); background: rgba(45, 255, 136, 0.24); color: var(--walk); }
-    .btn-full { width: 100%; padding: 10px 12px; font-size: 12px; }
+    .btn.active { border-color: var(--walk); background: rgba(45, 255, 136, 0.26); color: var(--walk); }
+    .btn.tab-active { border-color: var(--ice); background: rgba(92, 225, 255, 0.24); color: var(--ice); }
+    .btn-full { width: 100%; padding: 9px 12px; font-size: 12px; }
 
     .mono-box {
       background: #070b0f;
       border: 1px solid rgba(255,255,255,0.1);
       border-radius: 6px;
-      padding: 7px 8px;
+      padding: 6px 8px;
       font-size: 11px;
       color: var(--ice);
       word-break: break-all;
-      margin: 6px 0;
+      margin: 5px 0;
     }
     #blender-log {
       font-size: 11px;
       color: var(--muted);
-      margin-top: 8px;
+      margin-top: 7px;
       white-space: pre-wrap;
-      max-height: 110px;
+      max-height: 96px;
       overflow-y: auto;
     }
     .badge {
@@ -192,56 +220,114 @@
     .ok { color: var(--walk); }
     .warn { color: var(--station); }
     .err { color: var(--danger); }
+    #inspector-box { display: none; }
   </style>
 </head>
 <body>
   <div class="layout">
-    <div class="map-pane">
-      <div class="map-toolbar">
-        <div class="brand">DOOM_SCAN // LIVE AUTOMAP</div>
+    <div class="main-pane">
+      <!-- Primary View Switcher -->
+      <div class="toolbar">
+        <div class="brand">DOOM_SCAN // STUDIO</div>
+        <div class="tab-group">
+          <button class="btn tab-active" id="tab-2d" type="button">2D Automap &amp; Editor</button>
+          <button class="btn" id="tab-3d" type="button">3D Ferret &amp; Grapple Physics</button>
+        </div>
         <div class="row">
-          <button class="btn active" data-sim="view" type="button">Live Watch</button>
-          <button class="btn" data-sim="walk" type="button">Sim Walk</button>
-          <button class="btn" data-sim="chair" type="button">+Chair</button>
-          <button class="btn" data-sim="couch" type="button">+Couch</button>
-          <button class="btn" data-sim="oob" type="button">+OOB</button>
           <button class="btn btn-amber" id="btn-sample" type="button">Load Sample Apt</button>
           <button class="btn btn-danger" id="btn-clear" type="button">Clear</button>
         </div>
       </div>
 
-      <div class="canvas-wrap">
+      <!-- 2D Sub-Toolbar -->
+      <div class="subbar" id="subbar-2d">
+        <span style="color:var(--muted);">2D Tool:</span>
+        <button class="btn active" data-sim="select" type="button">Watch / Select</button>
+        <button class="btn" data-sim="walk" type="button">Sim Walk</button>
+        <button class="btn" data-sim="chair" type="button">+Chair</button>
+        <button class="btn" data-sim="couch" type="button">+Couch</button>
+        <button class="btn" data-sim="bed" type="button">+Bed</button>
+        <button class="btn" data-sim="table" type="button">+Table</button>
+        <button class="btn" data-sim="shelf" type="button">+Shelf</button>
+        <button class="btn btn-purple" data-sim="closet" type="button">+Closet</button>
+        <button class="btn btn-purple" data-sim="doorway" type="button">+Doorway</button>
+        <button class="btn" data-sim="oob" type="button">+OOB</button>
+      </div>
+
+      <!-- 3D Physics Sub-Toolbar -->
+      <div class="subbar" id="subbar-3d" style="display:none;">
+        <button class="btn btn-green" id="btn-ferret" type="button">Launch Ferret [Space]</button>
+        <button class="btn btn-amber" id="btn-swarm" type="button">Ferret Swarm x5</button>
+        <button class="btn" id="btn-clear-ferrets" type="button">Clear Ferrets</button>
+        <span style="color:var(--muted); margin-left:4px;">Click:</span>
+        <button class="btn active" data-3dmode="grapple" type="button">Grapple Hook</button>
+        <button class="btn" data-3dmode="ferret" type="button">Aim-Throw Ferret</button>
+        <button class="btn" data-3dmode="orbit" type="button">Orbit Only</button>
+        <button class="btn btn-green" id="btn-collider-mode" type="button">Physics: COMPOUND</button>
+        <button class="btn btn-purple" id="btn-toggle-hide" type="button">Hide Zones: ON</button>
+      </div>
+
+      <div class="viewport-wrap">
         <canvas id="automap"></canvas>
-        <div class="legend">
-          <span><span class="dot" style="background:#184a62;border:1px solid #5ce1ff;"></span>OOB Iceblocks (merged)</span>
-          <span><span class="dot" style="background:#123823;border:1px solid #2dff88;"></span>Walkable Floor</span>
-          <span><span class="dot" style="background:#ffb84d;"></span>Station</span>
-          <span><span class="dot" style="background:#fff;border-radius:50%;"></span>Phone 6DoF Path</span>
+        <div id="sandbox3d"></div>
+
+        <!-- 2D Legend -->
+        <div class="overlay-hud" id="hud-2d">
+          <div class="hud-chip" style="display:flex;gap:12px;flex-wrap:wrap;">
+            <span><span class="dot" style="background:#184a62;border:1px solid #5ce1ff;"></span>OOB Iceblocks</span>
+            <span><span class="dot" style="background:#123823;border:1px solid #2dff88;"></span>Walkable</span>
+            <span><span class="dot" style="background:#ffb84d;"></span>Compound Furniture</span>
+            <span><span class="dot" style="background:#c77dff;"></span>2.5D Height Sector</span>
+          </div>
+        </div>
+
+        <!-- 3D Physics Readout -->
+        <div class="overlay-hud" id="hud-3d" style="display:none;">
+          <div class="hud-chip" id="physics-readout">
+            Click anywhere to fire Grapple Hook • Press Space to launch a Mini-Ferret • Right-drag to orbit
+          </div>
+          <div class="hud-chip" id="ferret-status" style="color:var(--walk);">
+            Ferrets: 0 • Hiding: 0
+          </div>
         </div>
       </div>
     </div>
 
     <aside class="sidebar">
-      <div class="box">
-        <h2>Pixel 8a LAN Scanner</h2>
-        <div style="font-size: 11px; color: var(--muted);">
-          Open on Pixel 8a Chrome (same Wi-Fi):
+      <!-- 1-Tap Furniture / Sector Inspector (appears when clicking an item in 2D) -->
+      <div class="box" id="inspector-box">
+        <h2>Selected Item Inspector</h2>
+        <div id="insp-title" style="font-size:12px;font-weight:800;color:var(--station);margin-bottom:6px;"></div>
+        <div class="row" style="margin-bottom:8px;">
+          <button class="btn" id="insp-rot" type="button">Rotate 90&deg;</button>
+          <button class="btn btn-danger" id="insp-del" type="button">Delete</button>
         </div>
+        <label class="ctrl" id="insp-clear-wrap">
+          <span class="top"><span>Under Clearance (Ferret Tunnel)</span><strong id="insp-clear-val">0.26m</strong></span>
+          <input id="insp-clear" type="range" min="0.00" max="0.90" step="0.02" value="0.26" />
+        </label>
+        <label class="ctrl" id="insp-height-wrap">
+          <span class="top"><span id="insp-height-lbl">Height</span><strong id="insp-height-val">0.85m</strong></span>
+          <input id="insp-height" type="range" min="0.35" max="2.60" step="0.05" value="0.85" />
+        </label>
+      </div>
+
+      <div class="box">
+        <h2>Pixel 8a Speed-Run Scanner</h2>
         <div class="mono-box" id="lan-url">Loading...</div>
-        <div style="font-size: 11px; color: var(--muted); line-height: 1.45;">
-          In Pixel 8a Chrome, enable:<br />
-          <span style="color: var(--text);">chrome://flags/#unsafely-treat-insecure-origin-as-secure</span><br />
-          and paste the URL above, then Relaunch.
+        <div style="font-size: 11px; color: var(--muted); line-height: 1.4;">
+          Delta syncs live walls back into AR every ~1.8s.<br />
+          Chrome flag: <span style="color:var(--text);">chrome://flags/#unsafely-treat-insecure-origin-as-secure</span>
         </div>
       </div>
 
       <div class="box">
-        <h2>Iceblock Compression Stats</h2>
+        <h2>Digital Twin Metrics</h2>
         <div class="stat-grid">
           <div class="stat"><div class="k">OOB Iceblocks</div><div class="v ice" id="st-oob">0</div></div>
-          <div class="stat"><div class="k">Compression</div><div class="v ice" id="st-comp">0x</div></div>
+          <div class="stat"><div class="k">Compound Colliders</div><div class="v walk" id="st-col">0</div></div>
           <div class="stat"><div class="k">Walkable Area</div><div class="v walk" id="st-area">0 m²</div></div>
-          <div class="stat"><div class="k">Stations / Walls</div><div class="v sta" id="st-sw">0 / 0</div></div>
+          <div class="stat"><div class="k">Sectors / Hide</div><div class="v sec" id="st-sh">0 / 0</div></div>
         </div>
       </div>
 
@@ -251,7 +337,7 @@
           <span class="top"><span>LOD Detail Tier</span><strong id="v-lod">1 (DOOM Sector)</strong></span>
           <select id="p-lod">
             <option value="0">LOD 0 — Raw OOB Iceblock (fastest)</option>
-            <option value="1" selected>LOD 1 — DOOM Sectors + 4&Prime; Curb</option>
+            <option value="1" selected>LOD 1 — Compound Colliders + 4&Prime; Curb</option>
             <option value="2">LOD 2 — Digital Twin+ Pillars/Lights</option>
           </select>
         </label>
@@ -267,8 +353,8 @@
         </label>
 
         <label class="ctrl">
-          <span class="top"><span>OOB Iceblock Height</span><strong id="v-height">2.60m</strong></span>
-          <input id="p-height" type="range" min="0.80" max="3.60" step="0.10" value="2.60" />
+          <span class="top"><span>Wall / OOB Height</span><strong id="v-height">2.60m</strong></span>
+          <input id="p-height" type="range" min="1.20" max="3.60" step="0.10" value="2.60" />
         </label>
 
         <label class="ctrl">
@@ -280,11 +366,11 @@
         </label>
 
         <label class="ctrl">
-          <span class="top"><span>Stations Handling</span></span>
+          <span class="top"><span>Furniture / Stations</span></span>
           <select id="p-stamode">
-            <option value="separate" selected>Separate Station Blockouts</option>
-            <option value="merge_into_oob">Merge Stations into OOB Iceblock</option>
-            <option value="ignore">Ignore Stations (OOB + Walkable only)</option>
+            <option value="separate" selected>Compound Colliders (Ferret/Grapple)</option>
+            <option value="merge_into_oob">Merge into OOB Iceblock</option>
+            <option value="ignore">Ignore Furniture</option>
           </select>
         </label>
 
@@ -297,15 +383,15 @@
           </select>
         </label>
 
-        <label class="row" style="font-size: 11px; margin: 6px 0 10px; cursor: pointer;">
-          <input id="p-ceil" type="checkbox" /> Include Ceiling Slab
-        </label>
-
-        <div class="row" style="margin-bottom: 8px;">
-          <button class="btn btn-green btn-full" id="btn-push-blender" type="button">
-            Build Blockout in Blender 5.2 (:9876)
-          </button>
+        <div class="row" style="font-size:11px; margin:4px 0 8px;">
+          <label style="cursor:pointer;"><input id="p-colliders" type="checkbox" checked /> Colliders Wire</label>
+          <label style="cursor:pointer;"><input id="p-hidezones" type="checkbox" checked /> Hide Zones</label>
+          <label style="cursor:pointer;"><input id="p-ceil" type="checkbox" /> Ceiling</label>
         </div>
+
+        <button class="btn btn-green btn-full" id="btn-push-blender" type="button" style="margin-bottom:8px;">
+          Build Blockout in Blender 5.2 (:9876)
+        </button>
         <div class="row" style="justify-content: space-between; font-size: 11px;">
           <span>Blender MCP Socket:</span>
           <span id="blender-badge" class="badge warn">Not checked</span>
@@ -315,15 +401,41 @@
     </aside>
   </div>
 
-  <script>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+      }
+    }
+  </script>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+    const PRESETS = {
+      chair:   { size: [0.72, 0.72, 0.90], clearance: 0.44 },
+      couch:   { size: [1.95, 0.90, 0.86], clearance: 0.12 },
+      bed:     { size: [1.55, 2.02, 0.65], clearance: 0.26 },
+      table:   { size: [1.15, 0.70, 0.74], clearance: 0.68 },
+      desk:    { size: [1.35, 0.70, 0.76], clearance: 0.70 },
+      shelf:   { size: [0.95, 0.36, 1.80], clearance: 0.06, shelf_count: 4 },
+      dresser: { size: [1.05, 0.48, 0.92], clearance: 0.00 }
+    };
+
     const canvas = document.getElementById('automap');
     const ctx = canvas.getContext('2d');
-    let simMode = 'view';
+    const sandbox3dEl = document.getElementById('sandbox3d');
+
+    let activeView = '2d';
+    let simMode = 'select';
     let latestPreview = null;
     let currentRawScan = null;
     let isDrawing = false;
     let lastDrawWorld = null;
     let viewTransform = { cx: 2, cy: 2, scale: 60 };
+    let selectedRef = null; // { bucket: 'stations'|'furniture'|'sectors', id }
 
     const inputs = {
       lod: document.getElementById('p-lod'),
@@ -333,6 +445,8 @@
       oobmode: document.getElementById('p-oobmode'),
       stamode: document.getElementById('p-stamode'),
       palette: document.getElementById('p-palette'),
+      colliders: document.getElementById('p-colliders'),
+      hidezones: document.getElementById('p-hidezones'),
       ceil: document.getElementById('p-ceil')
     };
 
@@ -346,6 +460,8 @@
         oob_mode: inputs.oobmode.value,
         station_mode: inputs.stamode.value,
         doom_palette: inputs.palette.value,
+        include_colliders: inputs.colliders.checked,
+        include_hide_zones: inputs.hidezones.checked,
         include_ceiling: inputs.ceil.checked
       };
     }
@@ -364,7 +480,30 @@
     });
     updateParamLabels();
 
-    // Mode buttons
+    // Tab switching
+    const tab2d = document.getElementById('tab-2d');
+    const tab3d = document.getElementById('tab-3d');
+    function setView(v) {
+      activeView = v;
+      tab2d.classList.toggle('tab-active', v === '2d');
+      tab3d.classList.toggle('tab-active', v === '3d');
+      canvas.style.display = v === '2d' ? 'block' : 'none';
+      sandbox3dEl.style.display = v === '3d' ? 'block' : 'none';
+      document.getElementById('subbar-2d').style.display = v === '2d' ? 'flex' : 'none';
+      document.getElementById('subbar-3d').style.display = v === '3d' ? 'flex' : 'none';
+      document.getElementById('hud-2d').style.display = v === '2d' ? 'flex' : 'none';
+      document.getElementById('hud-3d').style.display = v === '3d' ? 'flex' : 'none';
+      if (v === '3d') {
+        initThreeIfNeeded();
+        resizeThree();
+        rebuildThreeScene();
+      } else {
+        resizeCanvas();
+      }
+    }
+    tab2d.addEventListener('click', () => setView('2d'));
+    tab3d.addEventListener('click', () => setView('3d'));
+
     document.querySelectorAll('[data-sim]').forEach((btn) => {
       btn.addEventListener('click', () => {
         simMode = btn.dataset.sim;
@@ -373,6 +512,85 @@
       });
     });
 
+    // ===================== 1-TAP INSPECTOR =====================
+    const inspBox = document.getElementById('inspector-box');
+    const inspTitle = document.getElementById('insp-title');
+    const inspClearWrap = document.getElementById('insp-clear-wrap');
+    const inspClear = document.getElementById('insp-clear');
+    const inspClearVal = document.getElementById('insp-clear-val');
+    const inspHeightLbl = document.getElementById('insp-height-lbl');
+    const inspHeight = document.getElementById('insp-height');
+    const inspHeightVal = document.getElementById('insp-height-val');
+
+    function findRawItem(ref) {
+      if (!ref || !currentRawScan) return null;
+      const arr = currentRawScan[ref.bucket] || [];
+      return arr.find((it) => it.id === ref.id) || null;
+    }
+
+    function refreshInspector() {
+      const item = findRawItem(selectedRef);
+      if (!item) {
+        inspBox.style.display = 'none';
+        return;
+      }
+      inspBox.style.display = 'block';
+      const kind = (item.class || item.kind || 'item').toUpperCase();
+      inspTitle.textContent = `${kind} (${item.id})`;
+      if (selectedRef.bucket === 'sectors') {
+        inspClearWrap.style.display = 'none';
+        inspHeightLbl.textContent = 'Headroom ceiling_z';
+        const cz = item.ceiling_z ?? 2.05;
+        inspHeight.value = cz;
+        inspHeightVal.textContent = `${cz.toFixed(2)}m`;
+      } else {
+        inspClearWrap.style.display = 'flex';
+        const clr = item.clearance_bottom ?? (PRESETS[item.class]?.clearance ?? 0);
+        inspClear.value = clr;
+        inspClearVal.textContent = `${clr.toFixed(2)}m`;
+        inspHeightLbl.textContent = 'Height (size_z)';
+        const h = (item.size && item.size[2]) || 0.85;
+        inspHeight.value = h;
+        inspHeightVal.textContent = `${h.toFixed(2)}m`;
+      }
+    }
+
+    document.getElementById('insp-rot').addEventListener('click', () => {
+      const item = findRawItem(selectedRef);
+      if (!item) return;
+      item.yaw_rad = +(((item.yaw_rad || 0) + Math.PI * 0.5) % (Math.PI * 2)).toFixed(3);
+      saveRawScan();
+    });
+    document.getElementById('insp-del').addEventListener('click', () => {
+      if (!selectedRef || !currentRawScan) return;
+      currentRawScan[selectedRef.bucket] = (currentRawScan[selectedRef.bucket] || [])
+        .filter((it) => it.id !== selectedRef.id);
+      selectedRef = null;
+      refreshInspector();
+      saveRawScan();
+    });
+    inspClear.addEventListener('input', () => {
+      const item = findRawItem(selectedRef);
+      if (!item) return;
+      item.clearance_bottom = parseFloat(inspClear.value);
+      inspClearVal.textContent = `${item.clearance_bottom.toFixed(2)}m`;
+      saveRawScan();
+    });
+    inspHeight.addEventListener('input', () => {
+      const item = findRawItem(selectedRef);
+      if (!item) return;
+      const val = parseFloat(inspHeight.value);
+      inspHeightVal.textContent = `${val.toFixed(2)}m`;
+      if (selectedRef.bucket === 'sectors') {
+        item.ceiling_z = val;
+      } else {
+        item.size = item.size || [0.8, 0.8, val];
+        item.size[2] = val;
+      }
+      saveRawScan();
+    });
+
+    // ===================== 2D AUTOMAP =====================
     function resizeCanvas() {
       const rect = canvas.parentElement.getBoundingClientRect();
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -381,17 +599,15 @@
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       drawAutomap();
     }
-    window.addEventListener('resize', resizeCanvas);
 
     function screenToWorld(clientX, clientY) {
       const rect = canvas.getBoundingClientRect();
       const sx = clientX - rect.left;
       const sy = clientY - rect.top;
-      const w = rect.width;
-      const h = rect.height;
-      const wx = viewTransform.cx + (sx - w * 0.5) / viewTransform.scale;
-      const wy = viewTransform.cy - (sy - h * 0.5) / viewTransform.scale;
-      return { x: wx, y: wy };
+      return {
+        x: viewTransform.cx + (sx - rect.width * 0.5) / viewTransform.scale,
+        y: viewTransform.cy - (sy - rect.height * 0.5) / viewTransform.scale
+      };
     }
 
     function drawAutomap() {
@@ -403,62 +619,65 @@
       if (!latestPreview || !latestPreview.stats) {
         ctx.fillStyle = '#8ea6b8';
         ctx.font = '13px monospace';
-        ctx.fillText('No scan yet — walk with Pixel 8a or click "Load Sample Apt"', 24, 40);
+        ctx.fillText('Walk with Pixel 8a or click "Load Sample Apt" -> switch to 3D Ferret & Grapple!', 24, 40);
         return;
       }
 
       const b = latestPreview.stats.bounds_m;
-      const spanX = Math.max(b.width, 3.0);
-      const spanY = Math.max(b.depth, 3.0);
-      const scale = Math.min((w - 60) / spanX, (h - 60) / spanY);
+      const scale = Math.min((w - 60) / Math.max(b.width, 3.0), (h - 60) / Math.max(b.depth, 3.0));
       const cx = 0.5 * (b.min_x + b.max_x);
       const cy = 0.5 * (b.min_y + b.max_y);
       viewTransform = { cx, cy, scale };
-
       const toX = (x) => w * 0.5 + (x - cx) * scale;
-      const toY = (y) => h * 0.5 - (y - cy) * scale; // Blender +Y is up on automap
+      const toY = (y) => h * 0.5 - (y - cy) * scale;
 
-      // Background 1m grid
+      // 1m Grid
       ctx.strokeStyle = 'rgba(255,255,255,0.05)';
       ctx.lineWidth = 1;
       for (let gx = Math.floor(b.min_x) - 1; gx <= Math.ceil(b.max_x) + 1; gx++) {
-        ctx.beginPath();
-        ctx.moveTo(toX(gx), 0); ctx.lineTo(toX(gx), h);
-        ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(toX(gx), 0); ctx.lineTo(toX(gx), h); ctx.stroke();
       }
       for (let gy = Math.floor(b.min_y) - 1; gy <= Math.ceil(b.max_y) + 1; gy++) {
-        ctx.beginPath();
-        ctx.moveTo(0, toY(gy)); ctx.lineTo(w, toY(gy));
-        ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(0, toY(gy)); ctx.lineTo(w, toY(gy)); ctx.stroke();
       }
 
-      // 1. OOB Iceblocks (greedy-merged rectangles)
+      // OOB Iceblocks
       for (const r of latestPreview.oob_rects) {
-        const x0 = toX(r.min_x);
-        const y0 = toY(r.max_y);
-        const rw = (r.max_x - r.min_x) * scale;
-        const rh = (r.max_y - r.min_y) * scale;
-        ctx.fillStyle = 'rgba(34, 118, 156, 0.42)';
+        const x0 = toX(r.min_x), y0 = toY(r.max_y);
+        const rw = (r.max_x - r.min_x) * scale, rh = (r.max_y - r.min_y) * scale;
+        ctx.fillStyle = 'rgba(34, 118, 156, 0.40)';
         ctx.fillRect(x0, y0, rw, rh);
-        ctx.strokeStyle = 'rgba(92, 225, 255, 0.52)';
-        ctx.lineWidth = 1;
+        ctx.strokeStyle = 'rgba(92, 225, 255, 0.45)';
         ctx.strokeRect(x0 + 0.5, y0 + 0.5, rw - 1, rh - 1);
       }
 
-      // 2. Walkable Floor Slabs
+      // Walkable Floor
       for (const r of latestPreview.walkable_rects) {
-        const x0 = toX(r.min_x);
-        const y0 = toY(r.max_y);
-        const rw = (r.max_x - r.min_x) * scale;
-        const rh = (r.max_y - r.min_y) * scale;
+        const x0 = toX(r.min_x), y0 = toY(r.max_y);
+        const rw = (r.max_x - r.min_x) * scale, rh = (r.max_y - r.min_y) * scale;
         ctx.fillStyle = 'rgba(24, 92, 54, 0.56)';
         ctx.fillRect(x0, y0, rw, rh);
-        ctx.strokeStyle = 'rgba(45, 255, 136, 0.20)';
-        ctx.lineWidth = 1;
-        ctx.strokeRect(x0, y0, rw, rh);
       }
 
-      // 3. DOOM Boundary Walls (crisp neon lines)
+      // 2.5D Height Sectors (Closets / Doorways)
+      for (const sec of (latestPreview.sectors || [])) {
+        ctx.save();
+        ctx.translate(toX(sec.x), toY(sec.y));
+        ctx.rotate(-sec.yaw_rad);
+        const sw = sec.size_x * scale, sd = sec.size_y * scale;
+        ctx.fillStyle = 'rgba(199, 125, 255, 0.28)';
+        ctx.strokeStyle = selectedRef?.id === sec.id ? '#ffffff' : '#c77dff';
+        ctx.lineWidth = selectedRef?.id === sec.id ? 2.5 : 1.6;
+        ctx.fillRect(-sw / 2, -sd / 2, sw, sd);
+        ctx.strokeRect(-sw / 2, -sd / 2, sw, sd);
+        ctx.fillStyle = '#f3dcff';
+        ctx.font = 'bold 9px monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText(`${sec.kind.toUpperCase()} ${sec.ceiling_z.toFixed(1)}m`, 0, 3);
+        ctx.restore();
+      }
+
+      // Boundary Walls
       ctx.strokeStyle = '#6cf7ff';
       ctx.lineWidth = 2.2;
       ctx.beginPath();
@@ -468,16 +687,15 @@
       }
       ctx.stroke();
 
-      // 4. Stations (rotated boxes)
+      // Compound Furniture
       for (const s of latestPreview.stations) {
         ctx.save();
         ctx.translate(toX(s.x), toY(s.y));
         ctx.rotate(-s.yaw_rad);
-        const sw = s.size_x * scale;
-        const sd = s.size_y * scale;
-        ctx.fillStyle = 'rgba(255, 184, 77, 0.45)';
-        ctx.strokeStyle = '#ffb84d';
-        ctx.lineWidth = 1.6;
+        const sw = s.size_x * scale, sd = s.size_y * scale;
+        ctx.fillStyle = 'rgba(255, 184, 77, 0.42)';
+        ctx.strokeStyle = selectedRef?.id === s.id ? '#ffffff' : '#ffb84d';
+        ctx.lineWidth = selectedRef?.id === s.id ? 2.6 : 1.6;
         ctx.fillRect(-sw / 2, -sd / 2, sw, sd);
         ctx.strokeRect(-sw / 2, -sd / 2, sw, sd);
         ctx.fillStyle = '#fff5dc';
@@ -487,104 +705,79 @@
         ctx.restore();
       }
 
-      // 5. Phone 6DoF Walking Trail
+      // Phone trail
       const path = latestPreview.path_points || [];
       if (path.length > 1) {
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.65)';
-        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = 'rgba(255,255,255,0.55)';
+        ctx.lineWidth = 1.4;
         ctx.setLineDash([4, 4]);
         ctx.beginPath();
         ctx.moveTo(toX(path[0][0]), toY(path[0][1]));
-        for (let i = 1; i < path.length; i++) {
-          ctx.lineTo(toX(path[i][0]), toY(path[i][1]));
-        }
+        for (let i = 1; i < path.length; i++) ctx.lineTo(toX(path[i][0]), toY(path[i][1]));
         ctx.stroke();
         ctx.setLineDash([]);
       }
-      if (path.length > 0) {
-        const last = path[path.length - 1];
-        ctx.fillStyle = '#ffffff';
-        ctx.beginPath();
-        ctx.arc(toX(last[0]), toY(last[1]), 4.5, 0, Math.PI * 2);
-        ctx.fill();
-      }
     }
 
-    async function fetchPreview() {
-      const p = getParams();
-      const qs = new URLSearchParams(p).toString();
-      try {
-        const res = await fetch(`/api/preview?${qs}`);
-        if (!res.ok) return;
-        const data = await res.json();
-        latestPreview = data.preview;
-        currentRawScan = data.raw_scan;
-        if (data.lan_url) document.getElementById('lan-url').textContent = data.lan_url;
-
-        const st = latestPreview.stats;
-        document.getElementById('st-oob').textContent = st.oob_iceblocks;
-        document.getElementById('st-comp').textContent = `${st.compression_ratio}x`;
-        document.getElementById('st-area').textContent = `${st.walkable_area_m2} m²`;
-        document.getElementById('st-sw').textContent = `${st.stations} / ${st.boundary_wall_segments}`;
-        drawAutomap();
-      } catch (e) {}
-    }
-
-    async function saveSimulatedScan() {
-      if (!currentRawScan) return;
-      await fetch('/api/scan', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(currentRawScan)
-      });
-      await fetchPreview();
-    }
-
-    // Interactive Desktop Simulator mouse handlers
     canvas.addEventListener('pointerdown', (e) => {
-      if (simMode === 'view') return;
       if (!currentRawScan) {
         currentRawScan = {
-          schema_version: '1.0',
-          scan_id: 'desktop_sim',
-          coord_system: 'webxr_y_up',
-          floor_y: 0,
-          walkable: [],
-          oob_marks: [],
-          stations: []
+          schema_version: '1.1', scan_id: 'desktop_sim', coord_system: 'webxr_y_up',
+          floor_y: 0, walkable: [], oob_marks: [], stations: [], furniture: [], sectors: []
         };
       }
       const pt = screenToWorld(e.clientX, e.clientY);
-      // Convert Blender XY back to WebXR XZ: x = bx, z = -by
-      const wx = +pt.x.toFixed(3);
-      const wz = +(-pt.y).toFixed(3);
+      const wx = +pt.x.toFixed(3), wz = +(-pt.y).toFixed(3);
+
+      if (simMode === 'select') {
+        // Pick nearest furniture or sector for 1-tap editing
+        let picked = null, bestD = 0.85;
+        for (const bucket of ['stations', 'furniture', 'sectors']) {
+          for (const it of (currentRawScan[bucket] || [])) {
+            const bx = it.center ? it.center[0] : (it.x || 0);
+            const by = it.center ? -it.center[1] : -(it.z || 0);
+            const d = Math.hypot(pt.x - bx, pt.y - by);
+            if (d < bestD) { bestD = d; picked = { bucket, id: it.id }; }
+          }
+        }
+        selectedRef = picked;
+        refreshInspector();
+        drawAutomap();
+        return;
+      }
 
       if (simMode === 'walk') {
         isDrawing = true;
         lastDrawWorld = pt;
         currentRawScan.walkable.push({ x: wx, z: wz, r: parseFloat(inputs.rad.value), source: 'phone' });
-        saveSimulatedScan();
+        saveRawScan();
       } else if (simMode === 'oob') {
         currentRawScan.oob_marks = currentRawScan.oob_marks || [];
         currentRawScan.oob_marks.push({
-          id: `oob_${currentRawScan.oob_marks.length + 1}`,
-          class: 'clutter',
-          center: [wx, wz],
-          size: [0.65, 0.65, 0.90],
-          yaw_rad: 0
+          id: `oob_${currentRawScan.oob_marks.length + 1}`, class: 'clutter',
+          center: [wx, wz], size: [0.65, 0.65, 0.90], yaw_rad: 0
         });
-        saveSimulatedScan();
+        saveRawScan();
+      } else if (simMode === 'closet' || simMode === 'doorway') {
+        currentRawScan.sectors = currentRawScan.sectors || [];
+        const id = `sector_${simMode}_${currentRawScan.sectors.length + 1}`;
+        currentRawScan.sectors.push(
+          simMode === 'closet'
+            ? { id, class: 'closet', center: [wx, wz], size: [1.40, 0.85], floor_z: 0, ceiling_z: 2.05, shelf_z: 1.72, rod_z: 1.58, yaw_rad: 0 }
+            : { id, class: 'doorway', center: [wx, wz], size: [0.95, 0.40], floor_z: 0, ceiling_z: 2.04, yaw_rad: 0 }
+        );
+        selectedRef = { bucket: 'sectors', id };
+        saveRawScan();
       } else {
-        const sizes = { chair: [0.72, 0.72, 0.88], couch: [1.95, 0.90, 0.85] };
-        currentRawScan.stations = currentRawScan.stations || [];
-        currentRawScan.stations.push({
-          id: `station_${currentRawScan.stations.length + 1}`,
-          class: simMode,
-          center: [wx, wz],
-          size: sizes[simMode] || [0.8, 0.8, 0.85],
-          yaw_rad: 0
+        const pr = PRESETS[simMode] || PRESETS.chair;
+        currentRawScan.furniture = currentRawScan.furniture || [];
+        const id = `furn_${simMode}_${currentRawScan.furniture.length + 1}`;
+        currentRawScan.furniture.push({
+          id, class: simMode, center: [wx, wz], size: [...pr.size],
+          clearance_bottom: pr.clearance, shelf_count: pr.shelf_count || 4, yaw_rad: 0
         });
-        saveSimulatedScan();
+        selectedRef = { bucket: 'furniture', id };
+        saveRawScan();
       }
     });
 
@@ -594,38 +787,546 @@
       if (lastDrawWorld && Math.hypot(pt.x - lastDrawWorld.x, pt.y - lastDrawWorld.y) < 0.22) return;
       lastDrawWorld = pt;
       currentRawScan.walkable.push({
-        x: +pt.x.toFixed(3),
-        z: +(-pt.y).toFixed(3),
-        r: parseFloat(inputs.rad.value),
-        source: 'phone'
+        x: +pt.x.toFixed(3), z: +(-pt.y).toFixed(3), r: parseFloat(inputs.rad.value), source: 'phone'
       });
-      saveSimulatedScan();
+      saveRawScan();
+    });
+    window.addEventListener('pointerup', () => { isDrawing = false; });
+
+    // ===================== 3D FERRET & GRAPPLE PHYSICS SANDBOX =====================
+    let threeInited = false;
+    let scene3, cam3, rend3, controls3;
+    let worldGroup3, colliderWireGroup3, hideGroup3, ferretGroup3, grappleGroup3;
+    let threeMode = 'grapple'; // 'grapple' | 'ferret' | 'orbit'
+    let useCompoundPhysics = true;
+    let showHideZones3 = true;
+    let activePhysicsBoxes = []; // Blender Z-up OBBs: {x,y,z,size_x,size_y,size_z,yaw_rad,label,kind,part}
+    let activeHidePockets = [];
+    const ferrets = []; // { mesh, trail, trailPts, pos(Blender XYZ), vel(Blender XYZ), r, hopTimer }
+    let grappleLine = null;
+    let grappleAnchorMesh = null;
+    let lastPreviewHash = '';
+
+    // Coordinate helpers: Blender Z-up (x, y, z) <-> Three.js Y-up (x, z, -y)
+    const b2t = (bx, by, bz) => new THREE.Vector3(bx, bz, -by);
+    const t2b = (v) => ({ x: v.x, y: -v.z, z: v.y });
+
+    function initThreeIfNeeded() {
+      if (threeInited) return;
+      threeInited = true;
+
+      scene3 = new THREE.Scene();
+      scene3.background = new THREE.Color(0x060a0e);
+      scene3.fog = new THREE.FogExp2(0x060a0e, 0.032);
+
+      const rect = sandbox3dEl.getBoundingClientRect();
+      cam3 = new THREE.PerspectiveCamera(62, Math.max(1, rect.width) / Math.max(1, rect.height), 0.05, 80);
+      cam3.position.set(1.5, 4.8, 3.8);
+
+      rend3 = new THREE.WebGLRenderer({ antialias: true });
+      rend3.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      rend3.setSize(rect.width, rect.height);
+      sandbox3dEl.appendChild(rend3.domElement);
+
+      controls3 = new OrbitControls(cam3, rend3.domElement);
+      controls3.enableDamping = true;
+      controls3.target.set(2.0, 0.8, -3.0);
+
+      scene3.add(new THREE.HemisphereLight(0xcff6ff, 0x16222c, 1.35));
+      const dir = new THREE.DirectionalLight(0xffffff, 1.1);
+      dir.position.set(6, 12, 5);
+      scene3.add(dir);
+
+      worldGroup3 = new THREE.Group();
+      colliderWireGroup3 = new THREE.Group();
+      hideGroup3 = new THREE.Group();
+      ferretGroup3 = new THREE.Group();
+      grappleGroup3 = new THREE.Group();
+      scene3.add(worldGroup3, colliderWireGroup3, hideGroup3, ferretGroup3, grappleGroup3);
+
+      // Left-click action in 3D view (distinguish clean click vs orbit drag)
+      let downX = 0, downY = 0;
+      rend3.domElement.addEventListener('pointerdown', (e) => { downX = e.clientX; downY = e.clientY; });
+      rend3.domElement.addEventListener('pointerup', (e) => {
+        if (e.button !== 0 || threeMode === 'orbit') return;
+        if (Math.hypot(e.clientX - downX, e.clientY - downY) > 6) return;
+        const r = rend3.domElement.getBoundingClientRect();
+        const ndc = new THREE.Vector2(
+          ((e.clientX - r.left) / r.width) * 2 - 1,
+          -((e.clientY - r.top) / r.height) * 2 + 1
+        );
+        const rc = new THREE.Raycaster();
+        rc.setFromCamera(ndc, cam3);
+        if (threeMode === 'grapple') {
+          fireGrappleRay(rc.ray.origin, rc.ray.direction);
+        } else if (threeMode === 'ferret') {
+          spawnFerretFromRay(rc.ray.origin, rc.ray.direction);
+        }
+      });
+
+      let lastT = performance.now();
+      function animate() {
+        requestAnimationFrame(animate);
+        const now = performance.now();
+        const dt = Math.min(0.033, (now - lastT) / 1000);
+        lastT = now;
+        if (activeView === '3d') {
+          stepFerrets(dt);
+          controls3.update();
+          rend3.render(scene3, cam3);
+        }
+      }
+      animate();
+    }
+
+    function resizeThree() {
+      if (!threeInited) return;
+      const r = sandbox3dEl.getBoundingClientRect();
+      if (r.width < 10 || r.height < 10) return;
+      cam3.aspect = r.width / r.height;
+      cam3.updateProjectionMatrix();
+      rend3.setSize(r.width, r.height);
+    }
+
+    function clearThreeGroup(grp) {
+      while (grp.children.length) {
+        const ch = grp.children[0];
+        if (ch.geometry) ch.geometry.dispose();
+        grp.remove(ch);
+      }
+    }
+
+    function buildActivePhysicsBoxes() {
+      if (!latestPreview) return [];
+      const all = latestPreview.colliders || [];
+      if (useCompoundPhysics) return all;
+      // Naive AABB comparison mode: replace compound furniture with single solid bounding boxes!
+      const nonStation = all.filter((c) => c.label !== 'station');
+      const naive = (latestPreview.stations || []).map((s) => ({
+        id: `naive_${s.id}`,
+        parent_id: s.id,
+        label: 'station',
+        kind: s.kind,
+        part: 'NAIVE_SOLID_AABB',
+        x: s.x, y: s.y, z: s.z + s.size_z * 0.5,
+        size_x: s.size_x, size_y: s.size_y, size_z: s.size_z,
+        yaw_rad: s.yaw_rad,
+        grappleable: true
+      }));
+      return nonStation.concat(naive);
+    }
+
+    function rebuildThreeScene(force = false) {
+      if (!threeInited || !latestPreview) return;
+      const hash = JSON.stringify([latestPreview.stats, useCompoundPhysics, showHideZones3, inputs.ceil.checked]);
+      if (!force && hash === lastPreviewHash) return;
+      const isFirstLoad = !lastPreviewHash;
+      lastPreviewHash = hash;
+
+      clearThreeGroup(worldGroup3);
+      clearThreeGroup(colliderWireGroup3);
+      clearThreeGroup(hideGroup3);
+
+      activePhysicsBoxes = buildActivePhysicsBoxes();
+      activeHidePockets = latestPreview.hide_pockets || [];
+
+      const mats = {
+        floor: new THREE.MeshStandardMaterial({ color: 0x164a30, roughness: 0.78 }),
+        oob: new THREE.MeshStandardMaterial({
+          color: 0x1f6e94, roughness: 0.22, transparent: true, opacity: 0.42
+        }),
+        station: new THREE.MeshStandardMaterial({ color: 0xf59e2d, roughness: 0.5 }),
+        naive: new THREE.MeshStandardMaterial({
+          color: 0xff4466, roughness: 0.4, transparent: true, opacity: 0.35
+        }),
+        sector: new THREE.MeshStandardMaterial({
+          color: 0xa65bf5, roughness: 0.4, transparent: true, opacity: 0.55
+        }),
+        hide: new THREE.MeshBasicMaterial({
+          color: 0xc77dff, transparent: true, opacity: 0.16, depthWrite: false
+        })
+      };
+
+      const oobEdgeMat = new THREE.LineBasicMaterial({ color: 0x5ce1ff, transparent: true, opacity: 0.55 });
+      const colEdgeMat = new THREE.LineBasicMaterial({
+        color: useCompoundPhysics ? 0x2dff88 : 0xff4466
+      });
+
+      for (const box of activePhysicsBoxes) {
+        if (box.label === 'ceiling' && !inputs.ceil.checked) continue;
+        // Three.js box dims: X = size_x, Y = size_z (height), Z = size_y (depth)
+        const geo = new THREE.BoxGeometry(box.size_x, box.size_z, box.size_y);
+        let mat = mats.oob;
+        if (box.label === 'floor') mat = mats.floor;
+        else if (box.label === 'station') mat = useCompoundPhysics ? mats.station : mats.naive;
+        else if (box.label === 'sector') mat = mats.sector;
+
+        const mesh = new THREE.Mesh(geo, mat);
+        mesh.position.copy(b2t(box.x, box.y, box.z));
+        mesh.rotation.y = box.yaw_rad;
+        worldGroup3.add(mesh);
+
+        if (box.label === 'oob') {
+          const wire = new THREE.LineSegments(new THREE.EdgesGeometry(geo), oobEdgeMat);
+          wire.position.copy(mesh.position);
+          wire.rotation.y = box.yaw_rad;
+          worldGroup3.add(wire);
+        } else if (box.label === 'station' || box.label === 'sector') {
+          const wire = new THREE.LineSegments(new THREE.EdgesGeometry(geo), colEdgeMat);
+          wire.position.copy(mesh.position);
+          wire.rotation.y = box.yaw_rad;
+          colliderWireGroup3.add(wire);
+        }
+      }
+
+      if (showHideZones3) {
+        for (const hp of activeHidePockets) {
+          const hz = Math.max(0.05, hp.z_max - hp.z_min);
+          const geo = new THREE.BoxGeometry(hp.size_x, hz, hp.size_y);
+          const m = new THREE.Mesh(geo, mats.hide);
+          m.position.copy(b2t(hp.x, hp.y, hp.z_min + hz * 0.5));
+          m.rotation.y = hp.yaw_rad;
+          hideGroup3.add(m);
+        }
+      }
+
+      // Frame camera nicely on first load
+      const b = latestPreview.stats?.bounds_m;
+      if (b && isFirstLoad) {
+        const cx = 0.5 * (b.min_x + b.max_x);
+        const cy = 0.5 * (b.min_y + b.max_y);
+        controls3.target.copy(b2t(cx, cy, 0.7));
+        cam3.position.copy(b2t(cx - 2.6, cy - 3.6, 4.4));
+        controls3.update();
+      }
+    }
+
+    // Exact 3D Ray vs OBB (matches doom_core.raycast_colliders)
+    function raycastOBBs(originB, dirB, boxes, maxDist = 40) {
+      let bestT = maxDist, bestHit = null;
+      for (const box of boxes) {
+        const rx = originB.x - box.x, ry = originB.y - box.y, rz = originB.z - box.z;
+        const c = Math.cos(-box.yaw_rad), s = Math.sin(-box.yaw_rad);
+        const lox = rx * c - ry * s, loy = rx * s + ry * c, loz = rz;
+        const ldx = dirB.x * c - dirB.y * s, ldy = dirB.x * s + dirB.y * c, ldz = dirB.z;
+        const hx = box.size_x * 0.5, hy = box.size_y * 0.5, hz = box.size_z * 0.5;
+        let tmin = 0, tmax = bestT, missed = false;
+        const axes = [[lox, ldx, hx], [loy, ldy, hy], [loz, ldz, hz]];
+        for (const [lo, ld, half] of axes) {
+          if (Math.abs(ld) < 1e-8) {
+            if (lo < -half || lo > half) { missed = true; break; }
+          } else {
+            let t1 = (-half - lo) / ld, t2 = (half - lo) / ld;
+            if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+            if (t1 > tmin) tmin = t1;
+            if (t2 < tmax) tmax = t2;
+            if (tmin > tmax) { missed = true; break; }
+          }
+        }
+        if (!missed && tmin > 0.01 && tmin < bestT) {
+          bestT = tmin;
+          bestHit = {
+            t: tmin,
+            point: { x: originB.x + dirB.x * tmin, y: originB.y + dirB.y * tmin, z: originB.z + dirB.z * tmin },
+            box
+          };
+        }
+      }
+      return bestHit;
+    }
+
+    function fireGrappleRay(origThree, dirThree) {
+      clearThreeGroup(grappleGroup3);
+      const origB = t2b(origThree);
+      const dirB = t2b(dirThree.clone().normalize());
+      const hit = raycastOBBs(origB, dirB, activePhysicsBoxes);
+      const readout = document.getElementById('physics-readout');
+
+      if (!hit) {
+        readout.textContent = 'GRAPPLE MISS — open air (no snag!)';
+        return;
+      }
+
+      const startThree = origThree.clone().add(dirThree.clone().multiplyScalar(0.6)).add(new THREE.Vector3(0, -0.2, 0));
+      const endThree = b2t(hit.point.x, hit.point.y, hit.point.z);
+      const lineGeo = new THREE.BufferGeometry().setFromPoints([startThree, endThree]);
+      grappleLine = new THREE.Line(
+        lineGeo,
+        new THREE.LineBasicMaterial({ color: useCompoundPhysics ? 0x2dff88 : 0xff5d73 })
+      );
+      grappleAnchorMesh = new THREE.Mesh(
+        new THREE.SphereGeometry(0.06, 12, 12),
+        new THREE.MeshBasicMaterial({ color: useCompoundPhysics ? 0x5ce1ff : 0xff5d73 })
+      );
+      grappleAnchorMesh.position.copy(endThree);
+      grappleGroup3.add(grappleLine, grappleAnchorMesh);
+
+      const modeTag = useCompoundPhysics ? 'COMPOUND' : 'NAIVE AABB';
+      readout.textContent =
+        `[${modeTag}] GRAPPLE ANCHOR: ${hit.box.kind} / ${hit.box.part} @ ${hit.t.toFixed(2)}m (z=${hit.point.z.toFixed(2)}m)`;
+    }
+
+    // Mini-Ferret Sphere-vs-OBB Bouncy Physics
+    function createFerretMesh() {
+      const g = new THREE.Group();
+      const body = new THREE.Mesh(
+        new THREE.CapsuleGeometry(0.065, 0.14, 6, 10).rotateX(Math.PI / 2),
+        new THREE.MeshStandardMaterial({ color: 0xffd166, roughness: 0.35, emissive: 0x442200 })
+      );
+      const nose = new THREE.Mesh(
+        new THREE.SphereGeometry(0.028, 8, 8),
+        new THREE.MeshBasicMaterial({ color: 0xff5d73 })
+      );
+      nose.position.set(0, 0.01, -0.13);
+      g.add(body, nose);
+      return g;
+    }
+
+    function spawnFerret(posB, velB) {
+      const mesh = createFerretMesh();
+      const trailPts = [b2t(posB.x, posB.y, posB.z)];
+      const trailGeo = new THREE.BufferGeometry().setFromPoints(trailPts);
+      const trail = new THREE.Line(
+        trailGeo,
+        new THREE.LineBasicMaterial({ color: 0x2dff88, transparent: true, opacity: 0.65 })
+      );
+      ferretGroup3.add(mesh, trail);
+      ferrets.push({
+        mesh, trail, trailPts,
+        pos: { ...posB },
+        vel: { ...velB },
+        r: 0.085,
+        hopTimer: 0.6 + Math.random() * 1.4
+      });
+    }
+
+    function spawnFerretInWalkable() {
+      const rects = latestPreview?.walkable_rects || [];
+      let bx = 0.5, by = 2.5;
+      if (rects.length > 0) {
+        const r = rects[Math.floor(Math.random() * rects.length)];
+        bx = 0.5 * (r.min_x + r.max_x);
+        by = 0.5 * (r.min_y + r.max_y);
+      }
+      const ang = Math.random() * Math.PI * 2;
+      const spd = 3.2 + Math.random() * 1.8;
+      spawnFerret({ x: bx, y: by, z: 0.35 }, { x: Math.cos(ang) * spd, y: Math.sin(ang) * spd, z: 1.8 });
+    }
+
+    function spawnFerretFromRay(origThree, dirThree) {
+      const start = origThree.clone().add(dirThree.clone().multiplyScalar(0.8));
+      const posB = t2b(start);
+      const dB = t2b(dirThree.clone().normalize());
+      spawnFerret(posB, { x: dB.x * 5.2, y: dB.y * 5.2, z: dB.z * 5.2 + 1.0 });
+    }
+
+    function pointInPocket(p, hp) {
+      if (p.z < hp.z_min - 0.05 || p.z > hp.z_max) return false;
+      const dx = p.x - hp.x, dy = p.y - hp.y;
+      const c = Math.cos(-hp.yaw_rad), s = Math.sin(-hp.yaw_rad);
+      const lx = dx * c - dy * s, ly = dx * s + dy * c;
+      return Math.abs(lx) <= hp.size_x * 0.5 && Math.abs(ly) <= hp.size_y * 0.5;
+    }
+
+    function stepFerrets(dt) {
+      if (!ferrets.length) return;
+      const substeps = 4;
+      const h = dt / substeps;
+      const gravity = -9.8;
+      const bounce = 0.82;
+
+      for (const f of ferrets) {
+        f.hopTimer -= dt;
+        for (let step = 0; step < substeps; step++) {
+          f.vel.z += gravity * h;
+          f.pos.x += f.vel.x * h;
+          f.pos.y += f.vel.y * h;
+          f.pos.z += f.vel.z * h;
+
+          // Safety floor plane
+          if (f.pos.z < f.r) {
+            f.pos.z = f.r;
+            if (f.vel.z < 0) f.vel.z = -f.vel.z * 0.55;
+          }
+
+          // Collide against every oriented compound OBB
+          for (const box of activePhysicsBoxes) {
+            const dx = f.pos.x - box.x, dy = f.pos.y - box.y, dz = f.pos.z - box.z;
+            const c = Math.cos(-box.yaw_rad), s = Math.sin(-box.yaw_rad);
+            const lx = dx * c - dy * s, ly = dx * s + dy * c, lz = dz;
+            const hx = box.size_x * 0.5, hy = box.size_y * 0.5, hz = box.size_z * 0.5;
+
+            const cx = Math.max(-hx, Math.min(hx, lx));
+            const cy = Math.max(-hy, Math.min(hy, ly));
+            const cz = Math.max(-hz, Math.min(hz, lz));
+
+            const vx = lx - cx, vy = ly - cy, vz = lz - cz;
+            const distSq = vx * vx + vy * vy + vz * vz;
+            if (distSq < f.r * f.r) {
+              let nx = 0, ny = 0, nz = 0, pen = 0;
+              if (distSq > 1e-10) {
+                const dist = Math.sqrt(distSq);
+                nx = vx / dist; ny = vy / dist; nz = vz / dist;
+                pen = f.r - dist;
+              } else {
+                // Center inside box: push out along shallowest axis
+                const px = hx - Math.abs(lx), py = hy - Math.abs(ly), pz = hz - Math.abs(lz);
+                if (pz <= px && pz <= py) { nz = lz >= 0 ? 1 : -1; pen = pz + f.r; }
+                else if (px <= py) { nx = lx >= 0 ? 1 : -1; pen = px + f.r; }
+                else { ny = ly >= 0 ? 1 : -1; pen = py + f.r; }
+              }
+              // Rotate normal back to world Blender frame
+              const cf = Math.cos(box.yaw_rad), sf = Math.sin(box.yaw_rad);
+              const wnx = nx * cf - ny * sf, wny = nx * sf + ny * cf, wnz = nz;
+              f.pos.x += wnx * pen;
+              f.pos.y += wny * pen;
+              f.pos.z += wnz * pen;
+
+              const vn = f.vel.x * wnx + f.vel.y * wny + f.vel.z * wnz;
+              if (vn < 0) {
+                const rest = Math.abs(wnz) > 0.7 ? 0.58 : bounce;
+                f.vel.x -= (1 + rest) * vn * wnx;
+                f.vel.y -= (1 + rest) * vn * wny;
+                f.vel.z -= (1 + rest) * vn * wnz;
+              }
+            }
+          }
+        }
+
+        // Playful ferret pounce to stay lively!
+        const horizSpeed = Math.hypot(f.vel.x, f.vel.y);
+        if (f.hopTimer <= 0 && f.pos.z <= 0.25) {
+          f.hopTimer = 1.1 + Math.random() * 1.4;
+          f.vel.z = 2.6 + Math.random() * 1.4;
+          if (horizSpeed < 2.2) {
+            const ang = Math.random() * Math.PI * 2;
+            f.vel.x = Math.cos(ang) * 3.4;
+            f.vel.y = Math.sin(ang) * 3.4;
+          }
+        }
+
+        // Sync Three.js mesh & trail
+        const tp = b2t(f.pos.x, f.pos.y, f.pos.z);
+        f.mesh.position.copy(tp);
+        if (horizSpeed > 0.2) {
+          f.mesh.rotation.y = Math.atan2(-f.vel.x, f.vel.y);
+        }
+        f.trailPts.push(tp.clone());
+        if (f.trailPts.length > 48) f.trailPts.shift();
+        f.trail.geometry.setFromPoints(f.trailPts);
+      }
+
+      // Check which ferrets found negative-space hide pockets!
+      const hidingLabels = [];
+      for (const f of ferrets) {
+        for (const hp of activeHidePockets) {
+          if (pointInPocket(f.pos, hp)) { hidingLabels.push(hp.kind); break; }
+        }
+      }
+      document.getElementById('ferret-status').textContent = hidingLabels.length
+        ? `Ferrets: ${ferrets.length} • HIDING IN: ${[...new Set(hidingLabels)].join(', ')}`
+        : `Ferrets: ${ferrets.length} • Bouncing (${useCompoundPhysics ? 'Compound OBB' : 'Naive AABB'})`;
+    }
+
+    // 3D Toolbar Controls
+    document.getElementById('btn-ferret').addEventListener('click', () => {
+      initThreeIfNeeded();
+      spawnFerretInWalkable();
+    });
+    document.getElementById('btn-swarm').addEventListener('click', () => {
+      initThreeIfNeeded();
+      for (let i = 0; i < 5; i++) spawnFerretInWalkable();
+    });
+    document.getElementById('btn-clear-ferrets').addEventListener('click', () => {
+      ferrets.length = 0;
+      if (ferretGroup3) clearThreeGroup(ferretGroup3);
+      if (grappleGroup3) clearThreeGroup(grappleGroup3);
+      document.getElementById('ferret-status').textContent = 'Ferrets: 0 • Hiding: 0';
     });
 
-    window.addEventListener('pointerup', () => { isDrawing = false; });
+    document.querySelectorAll('[data-3dmode]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        threeMode = btn.dataset['3dmode'];
+        document.querySelectorAll('[data-3dmode]').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+      });
+    });
+
+    const btnColMode = document.getElementById('btn-collider-mode');
+    btnColMode.addEventListener('click', () => {
+      useCompoundPhysics = !useCompoundPhysics;
+      btnColMode.textContent = useCompoundPhysics ? 'Physics: COMPOUND' : 'Physics: NAIVE AABB';
+      btnColMode.className = useCompoundPhysics ? 'btn btn-green' : 'btn btn-danger';
+      rebuildThreeScene();
+    });
+
+    const btnToggleHide = document.getElementById('btn-toggle-hide');
+    btnToggleHide.addEventListener('click', () => {
+      showHideZones3 = !showHideZones3;
+      btnToggleHide.textContent = showHideZones3 ? 'Hide Zones: ON' : 'Hide Zones: OFF';
+      rebuildThreeScene();
+    });
+
+    window.addEventListener('keydown', (e) => {
+      if (e.code === 'Space' && activeView === '3d') {
+        e.preventDefault();
+        spawnFerretInWalkable();
+      }
+    });
+
+    // ===================== SERVER SYNC =====================
+    async function fetchPreview() {
+      const qs = new URLSearchParams(getParams()).toString();
+      try {
+        const res = await fetch(`/api/preview?${qs}`);
+        if (!res.ok) return;
+        const data = await res.json();
+        latestPreview = data.preview;
+        currentRawScan = data.raw_scan;
+        if (data.lan_url) document.getElementById('lan-url').textContent = data.lan_url;
+
+        const st = latestPreview.stats;
+        document.getElementById('st-oob').textContent = `${st.oob_iceblocks} (${st.compression_ratio}x)`;
+        document.getElementById('st-col').textContent = st.compound_colliders;
+        document.getElementById('st-area').textContent = `${st.walkable_area_m2} m²`;
+        document.getElementById('st-sh').textContent = `${st.height_sectors} / ${st.hide_pockets}`;
+
+        refreshInspector();
+        if (activeView === '2d') drawAutomap();
+        else rebuildThreeScene();
+      } catch (e) {}
+    }
+
+    async function saveRawScan() {
+      if (!currentRawScan) return;
+      await fetch('/api/scan', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(currentRawScan)
+      });
+      await fetchPreview();
+    }
 
     document.getElementById('btn-sample').addEventListener('click', async () => {
       await fetch('/api/load-sample', { method: 'POST' });
+      lastPreviewHash = '';
       await fetchPreview();
     });
 
     document.getElementById('btn-clear').addEventListener('click', async () => {
       currentRawScan = {
-        schema_version: '1.0',
-        scan_id: 'cleared',
-        coord_system: 'webxr_y_up',
-        floor_y: 0,
-        walkable: [],
-        oob_marks: [],
-        stations: []
+        schema_version: '1.1', scan_id: 'cleared', coord_system: 'webxr_y_up',
+        floor_y: 0, walkable: [], oob_marks: [], stations: [], furniture: [], sectors: []
       };
-      await saveSimulatedScan();
+      selectedRef = null;
+      refreshInspector();
+      await saveRawScan();
     });
 
     document.getElementById('btn-push-blender').addEventListener('click', async () => {
       const log = document.getElementById('blender-log');
       const badge = document.getElementById('blender-badge');
-      log.textContent = 'Sending parameterized blockout to Blender 5.2 (:9876)...';
+      log.textContent = 'Building compound blockout in Blender 5.2 (:9876)...';
       try {
         const res = await fetch('/api/push-blender', {
           method: 'POST',
@@ -649,6 +1350,7 @@
       }
     });
 
+    window.addEventListener('resize', () => { resizeCanvas(); resizeThree(); });
     resizeCanvas();
     fetchPreview();
     setInterval(() => {

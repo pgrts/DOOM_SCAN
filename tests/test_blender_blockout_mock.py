@@ -305,13 +305,18 @@ class TestBlenderBlockout52(unittest.TestCase):
                 lod=lod,
                 doom_palette=palette,
                 include_ceiling=(lod == 2),
+                include_colliders=True,
+                include_hide_zones=(lod >= 1),
             )
             self.assertTrue(res["ok"])
             self.assertEqual(res["blender_version"], "5.2.3 LTS")
             self.assertIn("DOOM_Walkable_Floor", res["object_names"])
             self.assertIn("DOOM_OOB_Iceblocks", res["object_names"])
+            self.assertIn("DOOM_Compound_Colliders", res["object_names"])
+            self.assertTrue(any(n.startswith("DOOM_Sector_closet_") for n in res["object_names"]))
             if lod >= 1:
                 self.assertIn("DOOM_OOB_Curb_4in", res["object_names"])
+                self.assertIn("DOOM_Hide_Zones", res["object_names"])
             if lod >= 2:
                 self.assertIn("DOOM_LOD2_Corner_Pillars", res["object_names"])
                 self.assertIn("DOOM_LOD2_Sector_Lights", res["object_names"])

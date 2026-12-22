@@ -1,11 +1,10 @@
 """Standalone zero-dependency MCP server (stdio JSON-RPC 2.0) for DOOM_SCAN.
 
-Exposes parameterized DOOM procedural blockout tools that bridge directly to
-your running Blender 5.2 / 4.x `mcp-for-blender` addon on 127.0.0.1:9876.
+Exposes parameterized DOOM procedural blockout, compound collider, and 2.5D headroom
+sector tools bridged directly to Blender 5.2 / 4.x `mcp-for-blender` on 127.0.0.1:9876.
 
 Works out of the box on Windows + Python 3.14 with zero pip installs:
     python doom_mcp_server.py
-    python doom_mcp_server.py --blender-host 127.0.0.1 --blender-port 9876
 """
 
 from __future__ import annotations
@@ -25,10 +24,13 @@ from blender_bridge import (
     push_doom_blockout,
 )
 from doom_core import (
+    FURNITURE_PRESETS,
+    SECTOR_PRESETS,
     BlockoutParams,
     generate_sample_apartment_scan,
     load_scan_file,
     normalize_scan,
+    raycast_colliders,
     solve_blockout,
 )
 
@@ -38,7 +40,7 @@ SAMPLE_SCAN_PATH = REPO_ROOT / "data" / "sample_apartment_scan.json"
 
 SERVER_INFO = {
     "name": "doom-scan-blender-mcp",
-    "version": "1.0.0",
+    "version": "1.1.0",
 }
 
 BLOCKOUT_PARAM_PROPERTIES: dict[str, Any] = {
@@ -50,93 +52,43 @@ BLOCKOUT_PARAM_PROPERTIES: dict[str, Any] = {
         "type": "integer",
         "enum": [0, 1, 2],
         "default": 1,
-        "description": "Detail tier: 0 = raw monolithic OOB iceblocks, 1 = DOOM sectors + 4-inch OOB curb + procedural stations, 2 = enhanced digital twin with corner pillars & sector lights.",
+        "description": "Detail tier: 0 = raw monolithic OOB iceblocks, 1 = DOOM sectors + 4-inch OOB curb + compound furniture templates, 2 = enhanced digital twin with corner pillars & sector lights.",
     },
-    "cell_size": {
-        "type": "number",
-        "minimum": 0.08,
-        "maximum": 1.0,
-        "default": 0.25,
-        "description": "2D occupancy voxel size in meters.",
+    "cell_size": {"type": "number", "minimum": 0.08, "maximum": 1.0, "default": 0.25},
+    "walkable_radius": {"type": "number", "minimum": 0.10, "maximum": 1.50, "default": 0.34},
+    "oob_margin": {"type": "number", "minimum": 0.20, "maximum": 3.00, "default": 0.75},
+    "oob_height": {"type": "number", "minimum": 0.40, "maximum": 6.00, "default": 2.60},
+    "floor_thickness": {"type": "number", "minimum": 0.02, "maximum": 0.50, "default": 0.12},
+    "curb_height": {"type": "number", "minimum": 0.02, "maximum": 0.50, "default": 0.1016},
+    "ceiling_height": {"type": "number", "minimum": 1.50, "maximum": 6.00, "default": 2.60},
+    "include_ceiling": {"type": "boolean", "default": False},
+    "include_colliders": {
+        "type": "boolean",
+        "default": True,
+        "description": "Include wireframe DOOM_Compound_Colliders object matching exact ferret/grapple physics sub-boxes.",
     },
-    "walkable_radius": {
-        "type": "number",
-        "minimum": 0.10,
-        "maximum": 1.50,
-        "default": 0.34,
-        "description": "Phone/body walkable clearance radius in meters carved out of the OOB iceblock.",
-    },
-    "oob_margin": {
-        "type": "number",
-        "minimum": 0.20,
-        "maximum": 3.00,
-        "default": 0.75,
-        "description": "Outer solid OOB iceblock border padding around scanned space in meters.",
-    },
-    "oob_height": {
-        "type": "number",
-        "minimum": 0.40,
-        "maximum": 6.00,
-        "default": 2.60,
-        "description": "Height of OOB iceblock walls/volumes in meters.",
-    },
-    "floor_thickness": {
-        "type": "number",
-        "minimum": 0.02,
-        "maximum": 0.50,
-        "default": 0.12,
-        "description": "Walkable floor slab thickness in meters (extends downward from Z=0).",
-    },
-    "curb_height": {
-        "type": "number",
-        "minimum": 0.02,
-        "maximum": 0.50,
-        "default": 0.1016,
-        "description": "Height of the OOB boundary curb reference trim in meters (default 0.1016m = 4 inches).",
-    },
-    "ceiling_height": {
-        "type": "number",
-        "minimum": 1.50,
-        "maximum": 6.00,
-        "default": 2.60,
-        "description": "Ceiling elevation in meters when include_ceiling is true or LOD 2 lights are added.",
-    },
-    "include_ceiling": {
+    "include_hide_zones": {
         "type": "boolean",
         "default": False,
-        "description": "Whether to add an overhead ceiling slab.",
+        "description": "Include translucent DOOM_Hide_Zones volumes for detected under-bed, under-desk, and closet crawlspaces.",
     },
-    "oob_mode": {
-        "type": "string",
-        "enum": ["iceblock", "walls_only"],
-        "default": "iceblock",
-        "description": "'iceblock' emits solid greedy-merged OOB volumes; 'walls_only' emits only the 1-cell border shell.",
-    },
+    "oob_mode": {"type": "string", "enum": ["iceblock", "walls_only"], "default": "iceblock"},
     "station_mode": {
         "type": "string",
         "enum": ["separate", "merge_into_oob", "ignore"],
         "default": "separate",
-        "description": "'separate' spawns station objects; 'merge_into_oob' absorbs stations into the OOB iceblock to save compute; 'ignore' omits stations.",
     },
     "doom_palette": {
         "type": "string",
         "enum": ["iceblock", "doom_classic", "cyber_grid"],
         "default": "iceblock",
-        "description": "Material palette applied to Solid & Material viewport shaders.",
     },
-    "center_origin": {
-        "type": "boolean",
-        "default": False,
-        "description": "If true, centers the solved blockout around world origin (0, 0, 0).",
-    },
-    "collection_name": {
+    "center_origin": {"type": "boolean", "default": False},
+    "collection_name": {"type": "string", "default": "DOOM_SCAN"},
+    "export_glb_path": {"type": "string"},
+    "export_colliders_json_path": {
         "type": "string",
-        "default": "DOOM_SCAN",
-        "description": "Blender collection name rebuilt non-destructively on each run.",
-    },
-    "export_glb_path": {
-        "type": "string",
-        "description": "Optional output path to export the DOOM_SCAN blockout as a .glb asset.",
+        "description": "Optional path to write compound OBB physics colliders JSON for Three.js/Rapier/Godot.",
     },
 }
 
@@ -144,22 +96,15 @@ TOOLS: list[dict[str, Any]] = [
     {
         "name": "ping_blender",
         "description": "Verify connection to the running Blender 5.2 / 4.x mcp-for-blender addon (:9876) and return Blender version and scene collections.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {},
-            "additionalProperties": False,
-        },
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
     {
         "name": "get_scan_summary",
-        "description": "Inspect the latest 3-label apartment scan JSON (walkable breadcrumbs, OOB iceblock count & compression ratio, stations, and bounds).",
+        "description": "Inspect the latest apartment scan JSON (walkable area, OOB iceblocks, compound collider count, height sectors, and hide pockets).",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "scan_path": {
-                    "type": "string",
-                    "description": "Optional path to a scan JSON file (defaults to data/apartment_scan.json).",
-                },
+                "scan_path": {"type": "string"},
                 "cell_size": {"type": "number", "default": 0.25},
                 "walkable_radius": {"type": "number", "default": 0.34},
                 "station_mode": {
@@ -173,20 +118,108 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "solve_doom_grid",
-        "description": "Run the pure-Python occupancy grid and greedy OOB iceblock solver without modifying Blender, returning full geometry stats and merged rectangles.",
+        "description": "Run the pure-Python occupancy grid, greedy OOB iceblock, compound collider, and 2.5D height sector solver without modifying Blender.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 k: v
                 for k, v in BLOCKOUT_PARAM_PROPERTIES.items()
-                if k not in ("collection_name", "export_glb_path")
+                if k not in ("collection_name", "export_glb_path", "export_colliders_json_path")
             },
             "additionalProperties": False,
         },
     },
     {
+        "name": "get_physics_colliders",
+        "description": "Return exact world-space compound OBB colliders and hide pockets for ferret/grapple physics, with an optional 3D grapple raycast test.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "scan_path": {"type": "string"},
+                "lod": {"type": "integer", "enum": [0, 1, 2], "default": 1},
+                "cell_size": {"type": "number", "default": 0.25},
+                "ray_origin": {
+                    "type": "array",
+                    "items": {"type": "number"},
+                    "minItems": 3,
+                    "maxItems": 3,
+                    "description": "Optional [x, y, z] Blender-space grapple ray origin to test against compound colliders.",
+                },
+                "ray_dir": {
+                    "type": "array",
+                    "items": {"type": "number"},
+                    "minItems": 3,
+                    "maxItems": 3,
+                    "description": "Optional [dx, dy, dz] Blender-space grapple ray direction.",
+                },
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "add_furniture_item",
+        "description": "Add a parametric compound furniture template (bed, chair, couch, table, desk, shelf, dresser) to apartment_scan.json with accurate negative-space clearance.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "kind": {
+                    "type": "string",
+                    "enum": ["bed", "chair", "couch", "table", "desk", "shelf", "dresser"],
+                },
+                "x": {"type": "number", "description": "Blender X position in meters."},
+                "y": {"type": "number", "description": "Blender Y position in meters."},
+                "size": {
+                    "type": "array",
+                    "items": {"type": "number"},
+                    "minItems": 3,
+                    "maxItems": 3,
+                    "description": "Optional [width, depth, height] in meters.",
+                },
+                "clearance_bottom": {
+                    "type": "number",
+                    "description": "Open crawlspace under item in meters (e.g. 0.26 for bed, 0.68 for table, 0.0 for dresser).",
+                },
+                "yaw_rad": {"type": "number", "default": 0.0},
+                "shelf_count": {"type": "integer", "default": 4},
+                "push_to_blender": {"type": "boolean", "default": False},
+                "lod": {"type": "integer", "enum": [0, 1, 2], "default": 1},
+            },
+            "required": ["kind", "x", "y"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "add_height_sector",
+        "description": "Stamp a DOOM 2.5D headroom sector (closet, doorway, alcove, low_ceiling) with ceiling_z lintel and optional closet shelf/grapple rod.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "kind": {
+                    "type": "string",
+                    "enum": ["closet", "doorway", "alcove", "low_ceiling"],
+                },
+                "x": {"type": "number", "description": "Blender X center in meters."},
+                "y": {"type": "number", "description": "Blender Y center in meters."},
+                "size": {
+                    "type": "array",
+                    "items": {"type": "number"},
+                    "minItems": 2,
+                    "maxItems": 2,
+                },
+                "ceiling_z": {"type": "number", "default": 2.05},
+                "floor_z": {"type": "number", "default": 0.0},
+                "shelf_z": {"type": "number"},
+                "rod_z": {"type": "number"},
+                "yaw_rad": {"type": "number", "default": 0.0},
+                "push_to_blender": {"type": "boolean", "default": False},
+            },
+            "required": ["kind", "x", "y"],
+            "additionalProperties": False,
+        },
+    },
+    {
         "name": "build_doom_blockout",
-        "description": "Build or rebuild the parameterized DOOM procedural blockout inside Blender 5.2 / 4.x from the latest Pixel 8a WebXR scan JSON (or sample apartment).",
+        "description": "Build or rebuild the parameterized DOOM procedural blockout, compound colliders, and 2.5D height sectors inside Blender 5.2 / 4.x.",
         "inputSchema": {
             "type": "object",
             "properties": BLOCKOUT_PARAM_PROPERTIES,
@@ -195,16 +228,13 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "load_sample_apartment",
-        "description": "Write a realistic sample 3-label apartment scan (hallway, living room around OOB coffee table, bedroom, couch/chair/bed) to data/apartment_scan.json and optionally build it in Blender immediately.",
+        "description": "Write the realistic sample apartment scan (hallway, living room, compound bed/chair/couch/desk/shelf, doorway lintel, and closet) to data/apartment_scan.json.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "push_to_blender": {
-                    "type": "boolean",
-                    "default": False,
-                    "description": "If true, immediately pushes the sample apartment blockout into Blender (:9876).",
-                },
+                "push_to_blender": {"type": "boolean", "default": False},
                 "lod": {"type": "integer", "enum": [0, 1, 2], "default": 1},
+                "include_hide_zones": {"type": "boolean", "default": False},
             },
             "additionalProperties": False,
         },
@@ -214,9 +244,7 @@ TOOLS: list[dict[str, Any]] = [
         "description": "Cleanly remove only the DOOM_SCAN collection from Blender without disturbing other scene objects or the :9876 MCP socket.",
         "inputSchema": {
             "type": "object",
-            "properties": {
-                "collection_name": {"type": "string", "default": "DOOM_SCAN"},
-            },
+            "properties": {"collection_name": {"type": "string", "default": "DOOM_SCAN"}},
             "additionalProperties": False,
         },
     },
@@ -249,6 +277,17 @@ class DoomMcpServer:
         )
         return self.default_scan_path
 
+    def _read_or_init_default_raw(self) -> dict[str, Any]:
+        if self.default_scan_path.exists():
+            return json.loads(self.default_scan_path.read_text(encoding="utf-8"))
+        if SAMPLE_SCAN_PATH.exists():
+            raw = json.loads(SAMPLE_SCAN_PATH.read_text(encoding="utf-8"))
+        else:
+            raw = generate_sample_apartment_scan()
+        self.default_scan_path.parent.mkdir(parents=True, exist_ok=True)
+        self.default_scan_path.write_text(json.dumps(raw, indent=2), encoding="utf-8")
+        return raw
+
     def _extract_params(self, args: dict[str, Any]) -> BlockoutParams:
         allowed = set(BlockoutParams.__dataclass_fields__.keys())
         filtered = {k: v for k, v in args.items() if k in allowed and v is not None}
@@ -269,10 +308,12 @@ class DoomMcpServer:
                 "scan_id": scan.scan_id,
                 "updated_at": scan.updated_at,
                 "floor_y": scan.floor_y,
+                "measured_ceiling_z": scan.measured_ceiling_z,
                 "oob_height_threshold_m": scan.oob_height_threshold_m,
                 "raw_counts": {
                     "walkable_samples": len(scan.walkable),
-                    "stations": len(scan.stations),
+                    "stations_and_furniture": len(scan.stations),
+                    "height_sectors": len(scan.sectors),
                     "oob_marks": len(scan.oob_marks),
                 },
                 "solved_stats": solved.stats(),
@@ -283,10 +324,112 @@ class DoomMcpServer:
             scan = load_scan_file(scan_p)
             params = self._extract_params(args)
             solved = solve_blockout(scan, params)
-            return {
+            return {"scan_path": str(scan_p), "preview": solved.to_preview_dict()}
+
+        if name == "get_physics_colliders":
+            scan_p = self._resolve_scan_path(args.get("scan_path"))
+            scan = load_scan_file(scan_p)
+            params = self._extract_params(args)
+            solved = solve_blockout(scan, params)
+            prev = solved.to_preview_dict()
+            out: dict[str, Any] = {
                 "scan_path": str(scan_p),
-                "preview": solved.to_preview_dict(),
+                "stats": prev["stats"],
+                "colliders": prev["colliders"],
+                "hide_pockets": prev["hide_pockets"],
             }
+            if args.get("ray_origin") and args.get("ray_dir"):
+                hit = raycast_colliders(
+                    tuple(float(v) for v in args["ray_origin"]),
+                    tuple(float(v) for v in args["ray_dir"]),
+                    solved.colliders,
+                )
+                if hit is not None:
+                    cb = hit["collider"]
+                    out["raycast_hit"] = {
+                        "distance": hit["distance"],
+                        "point": hit["point"],
+                        "normal": hit["normal"],
+                        "collider_id": cb.id,
+                        "label": cb.label,
+                        "kind": cb.kind,
+                        "part": cb.part,
+                    }
+                else:
+                    out["raycast_hit"] = None
+            return out
+
+        if name == "add_furniture_item":
+            raw = self._read_or_init_default_raw()
+            kind = str(args["kind"]).lower()
+            preset = FURNITURE_PRESETS.get(kind, FURNITURE_PRESETS["station"])
+            bx, by = float(args["x"]), float(args["y"])
+            # Convert Blender XY -> stored WebXR XZ if raw scan is WebXR-based
+            is_blender = raw.get("coord_system") == "blender_z_up"
+            cx, cz = (bx, by) if is_blender else (bx, -by)
+            furn = list(raw.get("furniture", []) or [])
+            item_id = f"furn_{kind}_{len(furn) + 1}"
+            entry = {
+                "id": item_id,
+                "class": kind,
+                "center": [round(cx, 3), round(cz, 3)],
+                "size": list(args.get("size") or preset["size"]),
+                "clearance_bottom": (
+                    float(args["clearance_bottom"])
+                    if args.get("clearance_bottom") is not None
+                    else float(preset["clearance_bottom"])
+                ),
+                "yaw_rad": float(args.get("yaw_rad", 0.0)),
+                "shelf_count": int(args.get("shelf_count", preset.get("shelf_count", 4))),
+            }
+            furn.append(entry)
+            raw["furniture"] = furn
+            self.default_scan_path.write_text(json.dumps(raw, indent=2), encoding="utf-8")
+            solved = solve_blockout(normalize_scan(raw), BlockoutParams(lod=int(args.get("lod", 1))))
+            out = {"added": entry, "stats": solved.stats()}
+            if args.get("push_to_blender"):
+                out["blender"] = push_doom_blockout(
+                    scan_path=self.default_scan_path,
+                    params=BlockoutParams(lod=int(args.get("lod", 1))),
+                    repo_root=REPO_ROOT,
+                    host=self.blender_host,
+                    port=self.blender_port,
+                )
+            return out
+
+        if name == "add_height_sector":
+            raw = self._read_or_init_default_raw()
+            kind = str(args["kind"]).lower()
+            preset = SECTOR_PRESETS.get(kind, SECTOR_PRESETS["closet"])
+            bx, by = float(args["x"]), float(args["y"])
+            is_blender = raw.get("coord_system") == "blender_z_up"
+            cx, cz = (bx, by) if is_blender else (bx, -by)
+            sectors = list(raw.get("sectors", []) or [])
+            entry = {
+                "id": f"sector_{kind}_{len(sectors) + 1}",
+                "class": kind,
+                "center": [round(cx, 3), round(cz, 3)],
+                "size": list(args.get("size") or preset["size"]),
+                "floor_z": float(args.get("floor_z", preset["floor_z"])),
+                "ceiling_z": float(args.get("ceiling_z", preset["ceiling_z"])),
+                "shelf_z": args.get("shelf_z", preset["shelf_z"]),
+                "rod_z": args.get("rod_z", preset["rod_z"]),
+                "yaw_rad": float(args.get("yaw_rad", 0.0)),
+            }
+            sectors.append(entry)
+            raw["sectors"] = sectors
+            self.default_scan_path.write_text(json.dumps(raw, indent=2), encoding="utf-8")
+            solved = solve_blockout(normalize_scan(raw))
+            out = {"added": entry, "stats": solved.stats()}
+            if args.get("push_to_blender"):
+                out["blender"] = push_doom_blockout(
+                    scan_path=self.default_scan_path,
+                    params=BlockoutParams(),
+                    repo_root=REPO_ROOT,
+                    host=self.blender_host,
+                    port=self.blender_port,
+                )
+            return out
 
         if name == "build_doom_blockout":
             scan_p = self._resolve_scan_path(args.get("scan_path"))
@@ -298,23 +441,23 @@ class DoomMcpServer:
                 host=self.blender_host,
                 port=self.blender_port,
                 export_glb_path=args.get("export_glb_path"),
+                export_colliders_json_path=args.get("export_colliders_json_path"),
             )
 
         if name == "load_sample_apartment":
             sample = generate_sample_apartment_scan()
             self.default_scan_path.parent.mkdir(parents=True, exist_ok=True)
             self.default_scan_path.write_text(json.dumps(sample, indent=2), encoding="utf-8")
-            solved = solve_blockout(
-                normalize_scan(sample), BlockoutParams(lod=int(args.get("lod", 1)))
+            bp = BlockoutParams(
+                lod=int(args.get("lod", 1)),
+                include_hide_zones=bool(args.get("include_hide_zones", False)),
             )
-            out: dict[str, Any] = {
-                "scan_path": str(self.default_scan_path),
-                "stats": solved.stats(),
-            }
+            solved = solve_blockout(normalize_scan(sample), bp)
+            out = {"scan_path": str(self.default_scan_path), "stats": solved.stats()}
             if args.get("push_to_blender"):
                 out["blender"] = push_doom_blockout(
                     scan_path=self.default_scan_path,
-                    params=BlockoutParams(lod=int(args.get("lod", 1))),
+                    params=bp,
                     repo_root=REPO_ROOT,
                     host=self.blender_host,
                     port=self.blender_port,
@@ -336,7 +479,6 @@ class DoomMcpServer:
         req_id = msg.get("id")
         params = msg.get("params") or {}
 
-        # Notifications have no id and expect no response
         if req_id is None:
             return None
 
@@ -367,9 +509,7 @@ class DoomMcpServer:
                     "jsonrpc": "2.0",
                     "id": req_id,
                     "result": {
-                        "content": [
-                            {"type": "text", "text": json.dumps(result, indent=2)}
-                        ],
+                        "content": [{"type": "text", "text": json.dumps(result, indent=2)}],
                         "isError": False,
                     },
                 }
@@ -378,9 +518,7 @@ class DoomMcpServer:
                     "jsonrpc": "2.0",
                     "id": req_id,
                     "result": {
-                        "content": [
-                            {"type": "text", "text": json.dumps({"error": str(exc)}, indent=2)}
-                        ],
+                        "content": [{"type": "text", "text": json.dumps({"error": str(exc)}, indent=2)}],
                         "isError": True,
                     },
                 }
@@ -392,7 +530,6 @@ class DoomMcpServer:
         }
 
     def serve_stdio(self) -> None:
-        """Read newline-delimited JSON-RPC messages from stdin and write replies to stdout."""
         for line in sys.stdin:
             line = line.strip()
             if not line:
@@ -417,22 +554,9 @@ class DoomMcpServer:
 
 def main(argv: list[str] | None = None) -> None:
     p = argparse.ArgumentParser(description="DOOM_SCAN parameterized Blender MCP server (stdio)")
-    p.add_argument(
-        "--blender-host",
-        default=os.environ.get("BLENDER_HOST", "127.0.0.1"),
-        help="Blender mcp-for-blender addon host (default: 127.0.0.1)",
-    )
-    p.add_argument(
-        "--blender-port",
-        type=int,
-        default=int(os.environ.get("BLENDER_PORT", "9876")),
-        help="Blender mcp-for-blender addon TCP port (default: 9876)",
-    )
-    p.add_argument(
-        "--scan-file",
-        default=str(DEFAULT_SCAN_PATH),
-        help="Default path to apartment_scan.json",
-    )
+    p.add_argument("--blender-host", default=os.environ.get("BLENDER_HOST", "127.0.0.1"))
+    p.add_argument("--blender-port", type=int, default=int(os.environ.get("BLENDER_PORT", "9876")))
+    p.add_argument("--scan-file", default=str(DEFAULT_SCAN_PATH))
     args = p.parse_args(argv)
     server = DoomMcpServer(
         blender_host=args.blender_host,

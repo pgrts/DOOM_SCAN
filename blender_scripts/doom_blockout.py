@@ -1,4 +1,4 @@
-"""Parameterized Blender 5.2 LTS / 4.x DOOM procedural blockout generator.
+"""Parameterized Blender 5.2 LTS / 4.x DOOM procedural blockout & compound collider generator.
 
 Designed to run:
   1. Live inside Blender via ahujasid/mcp-for-blender (:9876 execute_code)
@@ -9,7 +9,8 @@ Compatibility notes (Blender 5.2 LTS & 4.x):
   - Pure bpy + bmesh + mathutils + stdlib (zero compiled deps).
   - Never calls read_factory_settings() so the :9876 MCP socket stays alive.
   - Avoids removed 5.0 APIs (scene.node_tree, bgl, Mesh.use_auto_smooth, BLENDER_EEVEE_NEXT).
-  - Configures both Principled BSDF nodes AND Material.diffuse_color for Solid & Material views.
+  - Builds compound furniture & DOOM 2.5D height sectors from the exact same ColliderBox
+    decomposition used by the Three.js Ferret/Grapple physics engine.
 """
 
 from __future__ import annotations
@@ -23,7 +24,6 @@ import sys
 import time
 from typing import Any
 
-# Ensure repo root is importable when executed directly by Blender
 _REPO_ROOT = str(Path(__file__).resolve().parent.parent)
 if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
@@ -31,9 +31,12 @@ if _REPO_ROOT not in sys.path:
 from doom_core import (  # noqa: E402
     BlockoutParams,
     BoxFeature,
-    Rect2D,
+    ColliderBox,
+    HeightSector,
     SolvedBlockout,
     WallSegment2D,
+    decompose_box_feature,
+    decompose_height_sector,
     load_scan_file,
     normalize_scan,
     solve_blockout,
@@ -48,6 +51,9 @@ PALETTES: dict[str, dict[str, dict[str, Any]]] = {
         "curb": {"rgba": (0.28, 0.88, 1.00, 1.0), "roughness": 0.30, "metallic": 0.35, "emission": 0.6},
         "pillar": {"rgba": (0.10, 0.22, 0.32, 1.0), "roughness": 0.40, "metallic": 0.55},
         "station": {"rgba": (0.95, 0.62, 0.18, 1.0), "roughness": 0.55, "metallic": 0.05},
+        "sector": {"rgba": (0.62, 0.36, 0.92, 0.85), "roughness": 0.42, "metallic": 0.20},
+        "collider": {"rgba": (0.20, 1.00, 0.60, 0.35), "roughness": 0.30, "metallic": 0.0},
+        "hide_zone": {"rgba": (0.85, 0.35, 1.00, 0.22), "roughness": 0.50, "metallic": 0.0, "emission": 0.35},
         "ceiling": {"rgba": (0.12, 0.16, 0.22, 0.45), "roughness": 0.85, "metallic": 0.10},
         "light": {"rgba": (0.75, 0.96, 1.00, 1.0), "roughness": 0.20, "metallic": 0.0, "emission": 3.5},
         "path": {"rgba": (0.95, 0.98, 1.00, 1.0), "roughness": 0.50, "metallic": 0.0},
@@ -58,6 +64,9 @@ PALETTES: dict[str, dict[str, dict[str, Any]]] = {
         "curb": {"rgba": (0.68, 0.22, 0.14, 1.0), "roughness": 0.45, "metallic": 0.30, "emission": 0.25},
         "pillar": {"rgba": (0.22, 0.23, 0.24, 1.0), "roughness": 0.55, "metallic": 0.60},
         "station": {"rgba": (0.62, 0.42, 0.22, 1.0), "roughness": 0.68, "metallic": 0.05},
+        "sector": {"rgba": (0.42, 0.34, 0.30, 1.0), "roughness": 0.72, "metallic": 0.25},
+        "collider": {"rgba": (0.25, 0.95, 0.45, 0.35), "roughness": 0.40, "metallic": 0.0},
+        "hide_zone": {"rgba": (0.95, 0.55, 0.20, 0.22), "roughness": 0.50, "metallic": 0.0, "emission": 0.3},
         "ceiling": {"rgba": (0.20, 0.20, 0.22, 1.0), "roughness": 0.88, "metallic": 0.15},
         "light": {"rgba": (1.00, 0.88, 0.62, 1.0), "roughness": 0.20, "metallic": 0.0, "emission": 4.0},
         "path": {"rgba": (0.25, 0.95, 0.45, 1.0), "roughness": 0.40, "metallic": 0.0},
@@ -68,6 +77,9 @@ PALETTES: dict[str, dict[str, dict[str, Any]]] = {
         "curb": {"rgba": (0.14, 1.00, 0.54, 1.0), "roughness": 0.20, "metallic": 0.10, "emission": 1.6},
         "pillar": {"rgba": (0.16, 0.20, 0.28, 1.0), "roughness": 0.30, "metallic": 0.70},
         "station": {"rgba": (1.00, 0.38, 0.66, 1.0), "roughness": 0.40, "metallic": 0.15},
+        "sector": {"rgba": (0.52, 0.24, 1.00, 0.90), "roughness": 0.30, "metallic": 0.35, "emission": 0.35},
+        "collider": {"rgba": (0.14, 1.00, 0.54, 0.35), "roughness": 0.25, "metallic": 0.0},
+        "hide_zone": {"rgba": (0.30, 0.85, 1.00, 0.22), "roughness": 0.40, "metallic": 0.0, "emission": 0.45},
         "ceiling": {"rgba": (0.05, 0.07, 0.10, 0.65), "roughness": 0.70, "metallic": 0.20},
         "light": {"rgba": (0.20, 0.95, 1.00, 1.0), "roughness": 0.15, "metallic": 0.0, "emission": 5.0},
         "path": {"rgba": (1.00, 0.88, 0.20, 1.0), "roughness": 0.30, "metallic": 0.0},
@@ -111,12 +123,12 @@ def _add_box_to_bmesh(
         verts.append(bm.verts.new((wx, wy, wz)))
 
     face_indices = (
-        (0, 3, 2, 1),  # bottom (-Z)
-        (4, 5, 6, 7),  # top (+Z)
-        (0, 1, 5, 4),  # front (-Y)
-        (2, 3, 7, 6),  # back (+Y)
-        (0, 4, 7, 3),  # left (-X)
-        (1, 2, 6, 5),  # right (+X)
+        (0, 3, 2, 1),
+        (4, 5, 6, 7),
+        (0, 1, 5, 4),
+        (2, 3, 7, 6),
+        (0, 4, 7, 3),
+        (1, 2, 6, 5),
     )
     for fi in face_indices:
         bm.faces.new((verts[fi[0]], verts[fi[1]], verts[fi[2]], verts[fi[3]]))
@@ -131,8 +143,6 @@ def _get_or_create_material(bpy: Any, name: str, spec: dict[str, Any]) -> Any:
     rgba = tuple(spec["rgba"])
     mat.diffuse_color = rgba
 
-    # Blender 5.0+ enables material nodes by default and deprecated material.use_nodes;
-    # only toggle use_nodes when node_tree is missing (4.x fallback).
     if getattr(mat, "node_tree", None) is None and hasattr(mat, "use_nodes"):
         mat.use_nodes = True
 
@@ -164,27 +174,32 @@ def _get_or_create_material(bpy: Any, name: str, spec: dict[str, Any]) -> Any:
     return mat
 
 
+def _purge_collection_objects(bpy: Any, col: Any) -> int:
+    removed = 0
+    objs = list(col.objects)
+    meshes_to_check = []
+    for obj in objs:
+        data = getattr(obj, "data", None)
+        if data is not None and getattr(obj, "type", "") == "MESH":
+            meshes_to_check.append(data)
+        bpy.data.objects.remove(obj, do_unlink=True)
+        removed += 1
+    for mesh in meshes_to_check:
+        if getattr(mesh, "users", 0) == 0:
+            bpy.data.meshes.remove(mesh)
+    return removed
+
+
 def _ensure_clean_collection(bpy: Any, collection_name: str) -> tuple[Any, int]:
     """Ensure collection exists in active scene and purge only its previous objects."""
     removed = 0
     col = bpy.data.collections.get(collection_name)
     if col is not None:
-        objs = list(col.objects)
-        meshes_to_check = []
-        for obj in objs:
-            data = getattr(obj, "data", None)
-            if data is not None and getattr(obj, "type", "") == "MESH":
-                meshes_to_check.append(data)
-            bpy.data.objects.remove(obj, do_unlink=True)
-            removed += 1
-        for mesh in meshes_to_check:
-            if getattr(mesh, "users", 0) == 0:
-                bpy.data.meshes.remove(mesh)
+        removed += _purge_collection_objects(bpy, col)
     else:
         col = bpy.data.collections.new(collection_name)
         bpy.context.scene.collection.children.link(col)
 
-    # Ensure collection is linked to current scene
     scene_children = bpy.context.scene.collection.children
     if col.name not in scene_children:
         scene_children.link(col)
@@ -212,6 +227,7 @@ def _create_mesh_object(
     bm: Any,
     material: Any | None = None,
     custom_props: dict[str, Any] | None = None,
+    display_type: str | None = None,
 ) -> Any:
     """Finalize a BMesh into a bpy Object linked into collection."""
     mesh = bpy.data.meshes.new(name)
@@ -224,73 +240,31 @@ def _create_mesh_object(
     collection.objects.link(obj)
     if material is not None:
         obj.data.materials.append(material)
+    if display_type and hasattr(obj, "display_type"):
+        obj.display_type = display_type
     if custom_props:
         for k, v in custom_props.items():
             obj[k] = v
     return obj
 
 
-def _build_station_bmesh(bmesh: Any, station: BoxFeature, lod: int) -> Any:
-    """Generate procedural DOOM furniture silhouette (or simple box at LOD 0)."""
+def _build_local_boxes_bmesh(
+    bmesh: Any,
+    origin_x: float,
+    origin_y: float,
+    yaw_rad: float,
+    boxes: list[ColliderBox],
+) -> Any:
+    """Build a single local-space BMesh from world-space ColliderBoxes sharing an item's frame."""
     bm = bmesh.new()
-    sx, sy, sz = station.size_x, station.size_y, station.size_z
-    z0 = station.z
-
-    if lod == 0:
-        _add_box_to_bmesh(bm, 0.0, 0.0, z0 + sz * 0.5, sx, sy, sz, yaw_rad=0.0)
-        return bm
-
-    kind = station.kind.lower()
-    if kind == "chair":
-        seat_h = sz * 0.50
-        seat_t = max(0.06, sz * 0.10)
-        back_t = max(0.07, sy * 0.14)
-        leg_w = max(0.05, min(sx, sy) * 0.10)
-        # Seat slab
-        _add_box_to_bmesh(bm, 0.0, 0.0, z0 + seat_h, sx, sy, seat_t)
-        # Backrest (+Y back)
-        back_h = sz - seat_h
-        _add_box_to_bmesh(bm, 0.0, sy * 0.5 - back_t * 0.5, z0 + seat_h + back_h * 0.5, sx, back_t, back_h)
-        # 4 legs
-        lx = sx * 0.5 - leg_w * 0.6
-        ly = sy * 0.5 - leg_w * 0.6
-        for dx in (-lx, lx):
-            for dy in (-ly, ly):
-                _add_box_to_bmesh(bm, dx, dy, z0 + seat_h * 0.5, leg_w, leg_w, seat_h)
-    elif kind == "couch":
-        seat_h = sz * 0.48
-        arm_w = max(0.12, sx * 0.10)
-        back_t = max(0.14, sy * 0.20)
-        # Main seat base
-        _add_box_to_bmesh(bm, 0.0, -back_t * 0.15, z0 + seat_h * 0.5, sx - arm_w * 1.4, sy - back_t * 0.3, seat_h)
-        # Backrest
-        _add_box_to_bmesh(bm, 0.0, sy * 0.5 - back_t * 0.5, z0 + sz * 0.5, sx, back_t, sz)
-        # Left & right armrests
-        arm_h = sz * 0.72
-        for side in (-1.0, 1.0):
-            _add_box_to_bmesh(bm, side * (sx * 0.5 - arm_w * 0.5), 0.0, z0 + arm_h * 0.5, arm_w, sy, arm_h)
-    elif kind == "bed":
-        frame_h = sz * 0.35
-        mattress_h = sz * 0.45
-        head_t = max(0.10, sy * 0.07)
-        head_h = sz * 1.35
-        # Base frame + mattress
-        _add_box_to_bmesh(bm, 0.0, 0.0, z0 + frame_h * 0.5, sx, sy, frame_h)
-        _add_box_to_bmesh(bm, 0.0, -head_t * 0.25, z0 + frame_h + mattress_h * 0.5, sx * 0.96, sy - head_t, mattress_h)
-        # Headboard
-        _add_box_to_bmesh(bm, 0.0, sy * 0.5 - head_t * 0.5, z0 + head_h * 0.5, sx, head_t, head_h)
-    elif kind == "desk":
-        top_t = max(0.05, sz * 0.08)
-        leg_w = max(0.06, min(sx, sy) * 0.10)
-        _add_box_to_bmesh(bm, 0.0, 0.0, z0 + sz - top_t * 0.5, sx, sy, top_t)
-        lx = sx * 0.5 - leg_w * 0.6
-        ly = sy * 0.5 - leg_w * 0.6
-        for dx in (-lx, lx):
-            for dy in (-ly, ly):
-                _add_box_to_bmesh(bm, dx, dy, z0 + (sz - top_t) * 0.5, leg_w, leg_w, sz - top_t)
-    else:
-        _add_box_to_bmesh(bm, 0.0, 0.0, z0 + sz * 0.5, sx, sy, sz)
-
+    c = math.cos(-yaw_rad)
+    s = math.sin(-yaw_rad)
+    for b in boxes:
+        dx = b.x - origin_x
+        dy = b.y - origin_y
+        lx = dx * c - dy * s
+        ly = dx * s + dy * c
+        _add_box_to_bmesh(bm, lx, ly, b.z, b.size_x, b.size_y, b.size_z, yaw_rad=b.yaw_rad - yaw_rad)
     return bm
 
 
@@ -313,22 +287,17 @@ def _build_curb_and_trim_bmesh(
             continue
         mx = 0.5 * (seg.x0 + seg.x1)
         my = 0.5 * (seg.y0 + seg.y1)
-        # Offset slightly into the walkable side so trim is cleanly visible without z-fighting
         cx = mx + seg.nx * (curb_depth * 0.5)
         cy = my + seg.ny * (curb_depth * 0.5)
         if abs(seg.nx) > 0.5:
-            # Vertical wall along Y
             sx, sy = curb_depth, length
             csx, csy = crown_depth, length
         else:
-            # Horizontal wall along X
             sx, sy = length, curb_depth
             csx, csy = length, crown_depth
 
-        # 4-inch OOB height reference curb
         _add_box_to_bmesh(bm, cx, cy, curb_height * 0.5, sx, sy, curb_height)
 
-        # Upper DOOM tech-base trim band at LOD >= 1
         if lod >= 1 and oob_height > 0.6:
             ux = mx + seg.nx * (crown_depth * 0.5)
             uy = my + seg.ny * (crown_depth * 0.5)
@@ -349,7 +318,6 @@ def _build_lod2_pillars_and_lights(
     created: list[Any] = []
     params = solved.params
 
-    # 1. Corner pillars at unique boundary wall vertices
     endpoint_counts: dict[tuple[float, float], int] = {}
     for seg in solved.boundary_walls:
         p0 = (round(seg.x0, 3), round(seg.y0, 3))
@@ -385,7 +353,6 @@ def _build_lod2_pillars_and_lights(
     else:
         bm_pillars.free()
 
-    # 2. Overhead light strips centered over major walkable sector slabs
     bm_lights = bmesh.new()
     light_z = params.ceiling_height - 0.04
     for rect in solved.walkable_rects:
@@ -447,6 +414,7 @@ def build_doom_blockout_from_solved(
     solved: SolvedBlockout,
     export_glb_path: str | Path | None = None,
     save_blend_path: str | Path | None = None,
+    export_colliders_json_path: str | Path | None = None,
 ) -> dict[str, Any]:
     """Instantiate a SolvedBlockout inside Blender 5.2 / 4.x using fast BMesh geometry."""
     import bmesh
@@ -457,12 +425,14 @@ def build_doom_blockout_from_solved(
     palette = PALETTES.get(p.doom_palette, PALETTES["iceblock"])
     col, removed_prev = _ensure_clean_collection(bpy, p.collection_name)
 
-    # Create / reuse palette materials
     mat_walk = _get_or_create_material(bpy, f"DOOM_{p.doom_palette}_Walkable", palette["walkable"])
     mat_oob = _get_or_create_material(bpy, f"DOOM_{p.doom_palette}_OOB_Iceblock", palette["oob"])
     mat_curb = _get_or_create_material(bpy, f"DOOM_{p.doom_palette}_Curb_4in", palette["curb"])
     mat_pillar = _get_or_create_material(bpy, f"DOOM_{p.doom_palette}_Pillar", palette["pillar"])
     mat_station = _get_or_create_material(bpy, f"DOOM_{p.doom_palette}_Station", palette["station"])
+    mat_sector = _get_or_create_material(bpy, f"DOOM_{p.doom_palette}_Sector", palette["sector"])
+    mat_collider = _get_or_create_material(bpy, f"DOOM_{p.doom_palette}_Collider", palette["collider"])
+    mat_hide = _get_or_create_material(bpy, f"DOOM_{p.doom_palette}_HideZone", palette["hide_zone"])
     mat_ceiling = _get_or_create_material(bpy, f"DOOM_{p.doom_palette}_Ceiling", palette["ceiling"])
     mat_light = _get_or_create_material(bpy, f"DOOM_{p.doom_palette}_Light", palette["light"])
     mat_path = _get_or_create_material(bpy, f"DOOM_{p.doom_palette}_Path", palette["path"])
@@ -470,7 +440,7 @@ def build_doom_blockout_from_solved(
     created_objects: list[Any] = []
     stats = solved.stats()
 
-    # 1. Walkable Floor (single merged BMesh of greedy floor slabs)
+    # 1. Walkable Floor
     if solved.walkable_rects:
         bm_walk = bmesh.new()
         for r in solved.walkable_rects:
@@ -499,7 +469,7 @@ def build_doom_blockout_from_solved(
             )
         )
 
-    # 2. OOB Iceblocks (single merged BMesh of greedy-merged monolithic iceblocks)
+    # 2. OOB Iceblocks
     if solved.oob_rects:
         bm_oob = bmesh.new()
         for r in solved.oob_rects:
@@ -512,23 +482,24 @@ def build_doom_blockout_from_solved(
                 r.depth,
                 p.oob_height,
             )
-        oob_obj = _create_mesh_object(
-            bpy,
-            bmesh,
-            col,
-            "DOOM_OOB_Iceblocks",
-            bm_oob,
-            material=mat_oob,
-            custom_props={
-                "doom_label": "oob",
-                "doom_oob_mode": p.oob_mode,
-                "doom_iceblock_count": len(solved.oob_rects),
-                "doom_lod": p.lod,
-            },
+        created_objects.append(
+            _create_mesh_object(
+                bpy,
+                bmesh,
+                col,
+                "DOOM_OOB_Iceblocks",
+                bm_oob,
+                material=mat_oob,
+                custom_props={
+                    "doom_label": "oob",
+                    "doom_oob_mode": p.oob_mode,
+                    "doom_iceblock_count": len(solved.oob_rects),
+                    "doom_lod": p.lod,
+                },
+            )
         )
-        created_objects.append(oob_obj)
 
-    # 3. LOD >= 1: 4-inch OOB threshold curb & upper DOOM trim along walkable/OOB boundary
+    # 3. LOD >= 1: 4-inch OOB curb & upper DOOM trim
     if p.lod >= 1 and solved.boundary_walls:
         bm_curb = _build_curb_and_trim_bmesh(
             bmesh, solved.boundary_walls, p.curb_height, p.oob_height, p.lod
@@ -545,9 +516,10 @@ def build_doom_blockout_from_solved(
             )
         )
 
-    # 4. Stations (separate procedural blockouts when station_mode == "separate")
+    # 4. Compound Furniture / Stations (exact match with physics sub-boxes!)
     for st in solved.stations:
-        bm_st = _build_station_bmesh(bmesh, st, p.lod)
+        sub_boxes, _ = decompose_box_feature(st, lod=p.lod)
+        bm_st = _build_local_boxes_bmesh(bmesh, st.x, st.y, st.yaw_rad, sub_boxes)
         obj = _create_mesh_object(
             bpy,
             bmesh,
@@ -559,6 +531,8 @@ def build_doom_blockout_from_solved(
                 "doom_label": "station",
                 "doom_kind": st.kind,
                 "doom_station_id": st.id,
+                "doom_clearance_bottom": st.clearance_bottom,
+                "doom_collider_parts": len(sub_boxes),
                 "doom_lod": p.lod,
             },
         )
@@ -566,7 +540,86 @@ def build_doom_blockout_from_solved(
         obj.rotation_euler = (0.0, 0.0, st.yaw_rad)
         created_objects.append(obj)
 
-    # 5. Optional Ceiling Slab
+    # 5. DOOM 2.5D Height Sectors (closets, doorway lintels, rods & shelves)
+    for sec in solved.sectors:
+        sub_boxes, _ = decompose_height_sector(sec, p.oob_height)
+        if not sub_boxes:
+            continue
+        bm_sec = _build_local_boxes_bmesh(bmesh, sec.x, sec.y, sec.yaw_rad, sub_boxes)
+        obj = _create_mesh_object(
+            bpy,
+            bmesh,
+            col,
+            f"DOOM_Sector_{sec.kind}_{sec.id}",
+            bm_sec,
+            material=mat_sector,
+            custom_props={
+                "doom_label": "height_sector",
+                "doom_kind": sec.kind,
+                "doom_ceiling_z": sec.ceiling_z,
+                "doom_floor_z": sec.floor_z,
+            },
+        )
+        obj.location = (sec.x, sec.y, 0.0)
+        obj.rotation_euler = (0.0, 0.0, sec.yaw_rad)
+        created_objects.append(obj)
+
+    # 6. Compound Physics Collider Wireframe Mesh (for ferret/grapple verification)
+    if p.include_colliders:
+        furn_and_sec_boxes = [c for c in solved.colliders if c.label in ("station", "sector")]
+        if furn_and_sec_boxes:
+            bm_col = bmesh.new()
+            for cb in furn_and_sec_boxes:
+                _add_box_to_bmesh(
+                    bm_col, cb.x, cb.y, cb.z, cb.size_x, cb.size_y, cb.size_z, yaw_rad=cb.yaw_rad
+                )
+            created_objects.append(
+                _create_mesh_object(
+                    bpy,
+                    bmesh,
+                    col,
+                    "DOOM_Compound_Colliders",
+                    bm_col,
+                    material=mat_collider,
+                    custom_props={
+                        "doom_label": "physics_colliders",
+                        "doom_collider_count": len(furn_and_sec_boxes),
+                    },
+                    display_type="WIRE",
+                )
+            )
+
+    # 7. Optional Negative-Space Hide Zones (under-bed, under-desk, closet pockets)
+    if p.include_hide_zones and solved.hide_pockets:
+        bm_hide = bmesh.new()
+        for hp in solved.hide_pockets:
+            hz = max(0.05, hp.z_max - hp.z_min)
+            _add_box_to_bmesh(
+                bm_hide,
+                hp.x,
+                hp.y,
+                hp.z_min + hz * 0.5,
+                hp.size_x,
+                hp.size_y,
+                hz,
+                yaw_rad=hp.yaw_rad,
+            )
+        created_objects.append(
+            _create_mesh_object(
+                bpy,
+                bmesh,
+                col,
+                "DOOM_Hide_Zones",
+                bm_hide,
+                material=mat_hide,
+                custom_props={
+                    "doom_label": "hide_pockets",
+                    "doom_hide_count": len(solved.hide_pockets),
+                },
+            )
+        )
+
+    # 8. Optional Ceiling Slab
     if p.include_ceiling and solved.walkable_rects:
         b = stats["bounds_m"]
         bm_ceil = bmesh.new()
@@ -591,13 +644,13 @@ def build_doom_blockout_from_solved(
             )
         )
 
-    # 6. LOD >= 2: Digital Twin Enhanced architectural pillars + sector lights
+    # 9. LOD >= 2: Digital Twin Enhanced architectural pillars + sector lights
     if p.lod >= 2:
         created_objects.extend(
             _build_lod2_pillars_and_lights(bpy, bmesh, col, solved, mat_pillar, mat_light)
         )
 
-    # 7. Phone 6DoF Breadcrumb Path Reference
+    # 10. Phone 6DoF Breadcrumb Path Reference
     path_obj = _build_path_mesh(bpy, bmesh, col, solved.path_points, mat_path)
     if path_obj is not None:
         created_objects.append(path_obj)
@@ -610,13 +663,33 @@ def build_doom_blockout_from_solved(
         for o in bpy.data.objects:
             o.select_set(False)
         for o in created_objects:
-            o.select_set(True)
+            if o.name != "DOOM_Compound_Colliders":
+                o.select_set(True)
         bpy.ops.export_scene.gltf(
             filepath=str(glb_p),
             export_format="GLB",
             use_selection=True,
         )
         exported_glb = str(glb_p)
+
+    exported_colliders_json: str | None = None
+    if export_colliders_json_path:
+        cj_p = Path(export_colliders_json_path).resolve()
+        cj_p.parent.mkdir(parents=True, exist_ok=True)
+        prev = solved.to_preview_dict()
+        cj_p.write_text(
+            json.dumps(
+                {
+                    "schema": "doom_scan_colliders_v1",
+                    "stats": prev["stats"],
+                    "colliders": prev["colliders"],
+                    "hide_pockets": prev["hide_pockets"],
+                },
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
+        exported_colliders_json = str(cj_p)
 
     saved_blend: str | None = None
     if save_blend_path:
@@ -637,6 +710,7 @@ def build_doom_blockout_from_solved(
         "params": asdict(p),
         "stats": stats,
         "exported_glb": exported_glb,
+        "exported_colliders_json": exported_colliders_json,
         "saved_blend": saved_blend,
     }
 
@@ -647,14 +721,10 @@ def build_doom_blockout(
     params: BlockoutParams | dict[str, Any] | None = None,
     export_glb_path: str | Path | None = None,
     save_blend_path: str | Path | None = None,
+    export_colliders_json_path: str | Path | None = None,
     **kwargs: Any,
 ) -> dict[str, Any]:
-    """High-level entry point callable directly from mcp-for-blender execute_code or CLI.
-
-    Examples (inside Blender or via mcp-for-blender):
-        build_doom_blockout("data/apartment_scan.json", lod=1, cell_size=0.25)
-        build_doom_blockout("data/apartment_scan.json", lod=0, station_mode="merge_into_oob")
-    """
+    """High-level entry point callable directly from mcp-for-blender execute_code or CLI."""
     if scan_data is not None:
         scan = normalize_scan(scan_data)
     elif scan_path is not None:
@@ -680,14 +750,12 @@ def build_doom_blockout(
         solved,
         export_glb_path=export_glb_path,
         save_blend_path=save_blend_path,
+        export_colliders_json_path=export_colliders_json_path,
     )
 
 
 def _parse_cli_after_double_dash(argv: list[str]) -> argparse.Namespace:
-    if "--" in argv:
-        cli_args = argv[argv.index("--") + 1 :]
-    else:
-        cli_args = []
+    cli_args = argv[argv.index("--") + 1 :] if "--" in argv else []
     p = argparse.ArgumentParser(description="Headless Blender DOOM_SCAN generator")
     p.add_argument("--scan", required=True, help="Path to apartment_scan.json")
     p.add_argument("--params-json", default="{}", help="JSON dict of BlockoutParams")
@@ -695,6 +763,7 @@ def _parse_cli_after_double_dash(argv: list[str]) -> argparse.Namespace:
     p.add_argument("--cell-size", type=float, default=None)
     p.add_argument("--save-blend", default=None)
     p.add_argument("--export-glb", default=None)
+    p.add_argument("--export-colliders-json", default=None)
     return p.parse_args(cli_args)
 
 
@@ -710,5 +779,6 @@ if __name__ == "__main__":
         params=p_dict,
         export_glb_path=args.export_glb,
         save_blend_path=args.save_blend,
+        export_colliders_json_path=args.export_colliders_json,
     )
     print(RESULT_MARKER + json.dumps(result))
