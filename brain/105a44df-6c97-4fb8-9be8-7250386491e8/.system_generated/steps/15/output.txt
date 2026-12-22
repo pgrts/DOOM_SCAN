@@ -1,0 +1,37 @@
+Command exited with code 0.
+
+Command output:
+
+> metric_anchors.py:676:def align_scan_to_doorframe(
+  metric_anchors.py:677:    scan: NormalizedScan | dict[str, Any],
+  metric_anchors.py:678:    corner_a_xy: tuple[float, float],
+  metric_anchors.py:679:    corner_b_xy: tuple[float, float],
+  metric_anchors.py:680:    expected_width_m: float = 0.813,
+  metric_anchors.py:681:) -> dict[str, Any]:
+  metric_anchors.py:682:    """2-Point Doorframe Persistent Origin Alignment (Manhattan lock across AR sessions).
+  metric_anchors.py:683:
+  metric_anchors.py:684:    Translates the world XY origin to the doorframe midpoint and rotates XY so
+  metric_anchors.py:685:    the vector ``corner_a -> corner_b`` aligns along ``+X``. Cross-checks the
+  metric_anchors.py:686:    observed doorframe span against ``expected_width_m`` (default 0.813m = 32 in).
+  metric_anchors.py:687:    """
+  metric_anchors.py:688:    norm = normalize_scan(scan) if isinstance(scan, dict) else scan
+  metric_anchors.py:689:    ax, ay = float(corner_a_xy[0]), float(corner_a_xy[1])
+  metric_anchors.py:690:    bx, by = float(corner_b_xy[0]), float(corner_b_xy[1])
+  metric_anchors.py:691:    mx = 0.5 * (ax + bx)
+  metric_anchors.py:692:    my = 0.5 * (ay + by)
+  metric_anchors.py:693:
+  metric_anchors.py:694:    dx = bx - ax
+  metric_anchors.py:695:    dy = by - ay
+  metric_anchors.py:696:    observed_w = math.hypot(dx, dy)
+  metric_anchors.py:697:    theta = math.atan2(dy, dx) if observed_w > 1e-9 else 0.0
+  metric_anchors.py:698:    cos_t = math.cos(theta)
+  metric_anchors.py:699:    sin_t = math.sin(theta)
+  metric_anchors.py:700:
+  metric_anchors.py:701:    def transform_xy(px: float, py: float) -> tuple[float, float]:
+  metric_anchors.py:702:        tx = px - mx
+  metric_anchors.py:703:        ty = py - my
+  metric_anchors.py:704:        rx = tx * cos_t + ty * sin_t
+  metric_anchors.py:705:        ry = -tx * sin_t + ty * cos_t
+  metric_anchors.py:706:        return round(rx, 4), round(ry, 4)
+
+

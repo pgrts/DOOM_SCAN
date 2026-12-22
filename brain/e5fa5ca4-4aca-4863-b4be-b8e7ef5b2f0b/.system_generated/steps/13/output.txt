@@ -1,0 +1,286 @@
+Command exited with code 0.
+
+Command output:
+
+
+    Directory: D:\webxr\DOOM_SCAN\blender_scripts
+
+
+Mode                 LastWriteTime         Length Name                                                                 
+----                 -------------         ------ ----                                                                 
+d-----        12/22/2026  12:20 AM                __pycache__                                                          
+-a----        12/21/2026  11:43 PM             63 __init__.py                                                          
+-a----        12/22/2026   1:30 AM          19411 doom_blockout.py                                                     
+
+IgnoreCase : True
+LineNumber : 1201
+Line       :     overhang_blocks: list[VerticalSpanBlock]
+Filename   : doom_core.py
+Path       : D:\webxr\DOOM_SCAN\doom_core.py
+Pattern    : digital_twin_lod|overhang_blocks
+Context    : 
+Matches    : {0}
+
+
+IgnoreCase : True
+LineNumber : 1221
+Line       :             "overhang_blocks": [blk.to_dict() for blk in self.overhang_blocks],
+Filename   : doom_core.py
+Path       : D:\webxr\DOOM_SCAN\doom_core.py
+Pattern    : digital_twin_lod|overhang_blocks
+Context    : 
+Matches    : {0}
+
+
+IgnoreCase : True
+LineNumber : 1790
+Line       :     overhang_blocks = station_blocks + _greedy_merge_vertical_spans(
+Filename   : doom_core.py
+Path       : D:\webxr\DOOM_SCAN\doom_core.py
+Pattern    : digital_twin_lod|overhang_blocks
+Context    : 
+Matches    : {0}
+
+
+IgnoreCase : True
+LineNumber : 2143
+Line       :         overhang_blocks=overhang_blocks,
+Filename   : doom_core.py
+Path       : D:\webxr\DOOM_SCAN\doom_core.py
+Pattern    : digital_twin_lod|overhang_blocks
+Context    : 
+Matches    : {0}
+
+
+IgnoreCase : True
+LineNumber : 94
+Line       :         "overhang_blocks": [],
+Filename   : distill_pipeline.py
+Path       : D:\webxr\DOOM_SCAN\open_models\distill_pipeline.py
+Pattern    : digital_twin_lod|overhang_blocks
+Context    : 
+Matches    : {0}
+
+
+IgnoreCase : True
+LineNumber : 122
+Line       :     """Use blender_scripts.digital_twin_lod.estimate_twin_plan_pure_python when present, else pure-Python 
+             estimator."""
+Filename   : distill_pipeline.py
+Path       : D:\webxr\DOOM_SCAN\open_models\distill_pipeline.py
+Pattern    : digital_twin_lod|overhang_blocks
+Context    : 
+Matches    : {0}
+
+
+IgnoreCase : True
+LineNumber : 138
+Line       :         from blender_scripts import digital_twin_lod  # type: ignore
+Filename   : distill_pipeline.py
+Path       : D:\webxr\DOOM_SCAN\open_models\distill_pipeline.py
+Pattern    : digital_twin_lod|overhang_blocks
+Context    : 
+Matches    : {0}
+
+
+IgnoreCase : True
+LineNumber : 140
+Line       :         fn = getattr(digital_twin_lod, "estimate_twin_plan_pure_python", None)
+Filename   : distill_pipeline.py
+Path       : D:\webxr\DOOM_SCAN\open_models\distill_pipeline.py
+Pattern    : digital_twin_lod|overhang_blocks
+Context    : 
+Matches    : {0}
+
+
+IgnoreCase : True
+LineNumber : 222
+Line       :             "overhang_count": len(headroom.get("overhang_blocks") or []),
+Filename   : distill_pipeline.py
+Path       : D:\webxr\DOOM_SCAN\open_models\distill_pipeline.py
+Pattern    : digital_twin_lod|overhang_blocks
+Context    : 
+Matches    : {0}
+
+
+IgnoreCase : True
+LineNumber : 819
+Line       :                     "overhang_count": len(headroom.get("overhang_blocks") or []),
+Filename   : distill_pipeline.py
+Path       : D:\webxr\DOOM_SCAN\open_models\distill_pipeline.py
+Pattern    : digital_twin_lod|overhang_blocks
+Context    : 
+Matches    : {0}
+
+
+IgnoreCase : True
+LineNumber : 349
+Line       :         kinds = {b.kind for b in analysis.overhang_blocks}
+Filename   : test_metric_anchors_and_headroom.py
+Path       : D:\webxr\DOOM_SCAN\tests\test_metric_anchors_and_headroom.py
+Pattern    : digital_twin_lod|overhang_blocks
+Context    : 
+Matches    : {0}
+
+
+IgnoreCase : True
+LineNumber : 352
+Line       :         for blk in analysis.overhang_blocks:
+Filename   : test_metric_anchors_and_headroom.py
+Path       : D:\webxr\DOOM_SCAN\tests\test_metric_anchors_and_headroom.py
+Pattern    : digital_twin_lod|overhang_blocks
+Context    : 
+Matches    : {0}
+
+
+IgnoreCase : True
+LineNumber : 1
+Line       : """Strict Blender 5.2 LTS mock & pure-Python tests for blender_scripts/digital_twin_lod.py.
+Filename   : test_digital_twin_lod_mock.py
+Path       : D:\webxr\DOOM_SCAN\tests\test_digital_twin_lod_mock.py
+Pattern    : digital_twin_lod|overhang_blocks
+Context    : 
+Matches    : {0}
+
+
+IgnoreCase : True
+LineNumber : 16
+Line       :   - Backward-compatible doom_blockout.py overhang_blocks extension
+Filename   : test_digital_twin_lod_mock.py
+Path       : D:\webxr\DOOM_SCAN\tests\test_digital_twin_lod_mock.py
+Pattern    : digital_twin_lod|overhang_blocks
+Context    : 
+Matches    : {0}
+
+
+IgnoreCase : True
+LineNumber : 453
+Line       :         from blender_scripts.digital_twin_lod import DigitalTwinParams, estimate_twin_plan_pure_python
+Filename   : test_digital_twin_lod_mock.py
+Path       : D:\webxr\DOOM_SCAN\tests\test_digital_twin_lod_mock.py
+Pattern    : digital_twin_lod|overhang_blocks
+Context    : 
+Matches    : {0}
+
+
+IgnoreCase : True
+LineNumber : 471
+Line       :         from blender_scripts.digital_twin_lod import DigitalTwinParams, estimate_twin_plan_pure_python
+Filename   : test_digital_twin_lod_mock.py
+Path       : D:\webxr\DOOM_SCAN\tests\test_digital_twin_lod_mock.py
+Pattern    : digital_twin_lod|overhang_blocks
+Context    : 
+Matches    : {0}
+
+
+IgnoreCase : True
+LineNumber : 483
+Line       :         from blender_scripts.digital_twin_lod import DigitalTwinParams, estimate_twin_plan_pure_python
+Filename   : test_digital_twin_lod_mock.py
+Path       : D:\webxr\DOOM_SCAN\tests\test_digital_twin_lod_mock.py
+Pattern    : digital_twin_lod|overhang_blocks
+Context    : 
+Matches    : {0}
+
+
+IgnoreCase : True
+LineNumber : 504
+Line       :         from blender_scripts.digital_twin_lod import (
+Filename   : test_digital_twin_lod_mock.py
+Path       : D:\webxr\DOOM_SCAN\tests\test_digital_twin_lod_mock.py
+Pattern    : digital_twin_lod|overhang_blocks
+Context    : 
+Matches    : {0}
+
+
+IgnoreCase : True
+LineNumber : 560
+Line       :         from blender_scripts.digital_twin_lod import clamp_visual_mesh_to_collider
+Filename   : test_digital_twin_lod_mock.py
+Path       : D:\webxr\DOOM_SCAN\tests\test_digital_twin_lod_mock.py
+Pattern    : digital_twin_lod|overhang_blocks
+Context    : 
+Matches    : {0}
+
+
+IgnoreCase : True
+LineNumber : 585
+Line       :         from blender_scripts.digital_twin_lod import export_async_multiplayer_twin
+Filename   : test_digital_twin_lod_mock.py
+Path       : D:\webxr\DOOM_SCAN\tests\test_digital_twin_lod_mock.py
+Pattern    : digital_twin_lod|overhang_blocks
+Context    : 
+Matches    : {0}
+
+
+IgnoreCase : True
+LineNumber : 614
+Line       :         from blender_scripts.digital_twin_lod import DigitalTwinParams, build_digital_twin
+Filename   : test_digital_twin_lod_mock.py
+Path       : D:\webxr\DOOM_SCAN\tests\test_digital_twin_lod_mock.py
+Pattern    : digital_twin_lod|overhang_blocks
+Context    : 
+Matches    : {0}
+
+
+IgnoreCase : True
+LineNumber : 673
+Line       :         from blender_scripts.digital_twin_lod import DigitalTwinParams, build_digital_twin
+Filename   : test_digital_twin_lod_mock.py
+Path       : D:\webxr\DOOM_SCAN\tests\test_digital_twin_lod_mock.py
+Pattern    : digital_twin_lod|overhang_blocks
+Context    : 
+Matches    : {0}
+
+
+IgnoreCase : True
+LineNumber : 685
+Line       :         from blender_scripts.digital_twin_lod import (
+Filename   : test_digital_twin_lod_mock.py
+Path       : D:\webxr\DOOM_SCAN\tests\test_digital_twin_lod_mock.py
+Pattern    : digital_twin_lod|overhang_blocks
+Context    : 
+Matches    : {0}
+
+
+IgnoreCase : True
+LineNumber : 727
+Line       :     def test_doom_blockout_optional_overhang_blocks_backward_compat(self) -> None:
+Filename   : test_digital_twin_lod_mock.py
+Path       : D:\webxr\DOOM_SCAN\tests\test_digital_twin_lod_mock.py
+Pattern    : digital_twin_lod|overhang_blocks
+Context    : 
+Matches    : {0}
+
+
+IgnoreCase : True
+LineNumber : 730
+Line       :         # Without overhang_blocks: identical legacy object names
+Filename   : test_digital_twin_lod_mock.py
+Path       : D:\webxr\DOOM_SCAN\tests\test_digital_twin_lod_mock.py
+Pattern    : digital_twin_lod|overhang_blocks
+Context    : 
+Matches    : {0}
+
+
+IgnoreCase : True
+LineNumber : 734
+Line       :         # With explicit overhang_blocks: emits DOOM_Overhang_Headroom with z_min > 0
+Filename   : test_digital_twin_lod_mock.py
+Path       : D:\webxr\DOOM_SCAN\tests\test_digital_twin_lod_mock.py
+Pattern    : digital_twin_lod|overhang_blocks
+Context    : 
+Matches    : {0}
+
+
+IgnoreCase : True
+LineNumber : 737
+Line       :             overhang_blocks=[
+Filename   : test_digital_twin_lod_mock.py
+Path       : D:\webxr\DOOM_SCAN\tests\test_digital_twin_lod_mock.py
+Pattern    : digital_twin_lod|overhang_blocks
+Context    : 
+Matches    : {0}
+
+
+

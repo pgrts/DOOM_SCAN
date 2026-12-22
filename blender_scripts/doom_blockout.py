@@ -18,7 +18,7 @@ import math
 from pathlib import Path
 import sys
 import time
-from typing import Any
+from typing import Any, Sequence
 
 _REPO_ROOT = str(Path(__file__).resolve().parent.parent)
 if _REPO_ROOT not in sys.path:
@@ -265,6 +265,7 @@ def build_doom_blockout_from_solved(
     solved: SolvedHeightmap,
     export_glb_path: str | Path | None = None,
     save_blend_path: str | Path | None = None,
+    overhang_blocks: Sequence[Any] | None = None,
 ) -> dict[str, Any]:
     """Instantiate a 1:1 2.5D SolvedHeightmap inside Blender 5.2 / 4.x."""
     import bmesh
@@ -415,6 +416,56 @@ def build_doom_blockout_from_solved(
         obj.rotation_euler = (0.0, 0.0, st.yaw_rad)
         created_objects.append(obj)
 
+    # 5b. Optional 3D overhang / doorway headroom blocks (z_min > 0 preserved)
+    if overhang_blocks:
+        valid_overhangs: list[tuple[float, float, float, float, float, float]] = []
+        for ov in overhang_blocks:
+            if isinstance(ov, dict):
+                min_x = float(ov.get("min_x", 0.0))
+                max_x = float(ov.get("max_x", 0.0))
+                min_y = float(ov.get("min_y", 0.0))
+                max_y = float(ov.get("max_y", 0.0))
+                z_min = float(ov.get("z_min", 0.0))
+                z_max = float(ov.get("z_max", 0.0))
+            else:
+                min_x = float(getattr(ov, "min_x", 0.0))
+                max_x = float(getattr(ov, "max_x", 0.0))
+                min_y = float(getattr(ov, "min_y", 0.0))
+                max_y = float(getattr(ov, "max_y", 0.0))
+                z_min = float(getattr(ov, "z_min", 0.0))
+                z_max = float(getattr(ov, "z_max", 0.0))
+            if max_x - min_x > 1e-4 and max_y - min_y > 1e-4 and z_max - z_min > 1e-4:
+                valid_overhangs.append((min_x, max_x, min_y, max_y, z_min, z_max))
+
+        if valid_overhangs:
+            mat_overhang = _get_or_create_material(
+                bpy, f"DOOM_{p.doom_palette}_Overhang", palette["oob_high"]
+            )
+            bm_ov = bmesh.new()
+            for min_x, max_x, min_y, max_y, z_min, z_max in valid_overhangs:
+                _add_box_to_bmesh(
+                    bm_ov,
+                    0.5 * (min_x + max_x),
+                    0.5 * (min_y + max_y),
+                    0.5 * (z_min + z_max),
+                    max_x - min_x,
+                    max_y - min_y,
+                    z_max - z_min,
+                )
+            created_objects.append(
+                _create_mesh_object(
+                    bpy,
+                    col,
+                    "DOOM_Overhang_Headroom",
+                    bm_ov,
+                    materials=[mat_overhang],
+                    custom_props={
+                        "doom_label": "overhang_headroom",
+                        "doom_overhang_count": len(valid_overhangs),
+                    },
+                )
+            )
+
     # 6. Phone 6DoF breadcrumb trail
     path_obj = _build_path_mesh(bpy, bmesh, col, solved.path_points, mat_path)
     if path_obj is not None:
@@ -460,6 +511,7 @@ def build_doom_blockout(
     params: BlockoutParams | dict[str, Any] | None = None,
     export_glb_path: str | Path | None = None,
     save_blend_path: str | Path | None = None,
+    overhang_blocks: Sequence[Any] | None = None,
     **kwargs: Any,
 ) -> dict[str, Any]:
     """Entry point callable directly from mcp-for-blender execute_code or CLI."""
@@ -488,6 +540,7 @@ def build_doom_blockout(
         solved,
         export_glb_path=export_glb_path,
         save_blend_path=save_blend_path,
+        overhang_blocks=overhang_blocks,
     )
 
 

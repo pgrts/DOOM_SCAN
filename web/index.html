@@ -191,6 +191,7 @@
     .line-depth { color: var(--ice); font-weight: 700; }
     .line-depth.fallback { color: var(--warn); }
     .line-sync { color: var(--muted); }
+    .line-scale { color: #d6b8ff; font-size: 10px; font-weight: 700; }
 
     #minimap {
       width: 96px;
@@ -201,6 +202,118 @@
       flex-shrink: 0;
     }
     #minimap.compact { width: 34px; height: 34px; opacity: 0.7; }
+
+    #nbv-banner {
+      align-self: center;
+      max-width: 94%;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      background: rgba(16, 12, 28, 0.88);
+      border: 1px solid rgba(168, 117, 255, 0.58);
+      border-radius: 10px;
+      padding: 6px 10px;
+      font-size: 11px;
+      line-height: 1.35;
+      color: #efe5ff;
+      pointer-events: none;
+      margin-top: 6px;
+      transition: opacity 0.2s ease, border-color 0.2s ease;
+    }
+    #nbv-banner.scale-warn {
+      background: rgba(28, 20, 9, 0.90);
+      border-color: rgba(255, 184, 77, 0.65);
+      color: #ffe8c2;
+    }
+    #nbv-banner.hidden { opacity: 0; }
+    #nbv-tag {
+      font-size: 9px;
+      font-weight: 800;
+      letter-spacing: 0.05em;
+      padding: 2px 5px;
+      border-radius: 5px;
+      background: rgba(168, 117, 255, 0.28);
+      color: #e4d0ff;
+      white-space: nowrap;
+    }
+    #nbv-banner.scale-warn #nbv-tag {
+      background: rgba(255, 184, 77, 0.24);
+      color: var(--warn);
+    }
+
+    .hud-footer {
+      pointer-events: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      align-items: center;
+      width: 100%;
+    }
+
+    #flywheel-bar {
+      width: 100%;
+      max-width: 440px;
+      background: var(--panel);
+      border: 1px solid rgba(92, 225, 255, 0.28);
+      border-radius: 10px;
+      padding: 6px 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    .fw-row {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      width: 100%;
+    }
+    .fw-select {
+      flex: 1;
+      min-width: 0;
+      background: rgba(8, 13, 19, 0.94);
+      color: var(--text);
+      border: 1px solid rgba(92, 225, 255, 0.30);
+      border-radius: 7px;
+      padding: 5px 6px;
+      font: inherit;
+      font-size: 10px;
+      font-weight: 700;
+    }
+    .fw-btn {
+      flex: 1;
+      appearance: none;
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      background: rgba(18, 28, 39, 0.92);
+      color: var(--text);
+      border-radius: 7px;
+      padding: 7px 6px;
+      font: inherit;
+      font-size: 10px;
+      font-weight: 800;
+      white-space: nowrap;
+    }
+    .fw-btn.approve {
+      border-color: rgba(45, 255, 136, 0.55);
+      background: rgba(45, 255, 136, 0.16);
+      color: var(--walk);
+    }
+    .fw-btn.nbv {
+      border-color: rgba(168, 117, 255, 0.62);
+      background: rgba(168, 117, 255, 0.18);
+      color: #e4d0ff;
+    }
+    .fw-btn.detail {
+      border-color: rgba(255, 184, 77, 0.60);
+      background: rgba(255, 184, 77, 0.16);
+      color: var(--warn);
+    }
+    #fw-status {
+      font-size: 9px;
+      color: var(--muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
 
     .hud-bottom {
       pointer-events: auto;
@@ -215,15 +328,20 @@
       background: var(--panel);
       color: var(--text);
       border-radius: 9px;
-      padding: 10px 12px;
+      padding: 9px 10px;
       font: inherit;
-      font-size: 11px;
+      font-size: 10px;
       font-weight: 800;
     }
     .pill.on {
       border-color: var(--ice);
       background: rgba(92, 225, 255, 0.22);
       color: var(--ice);
+    }
+    .pill.align-active {
+      border-color: var(--walk);
+      background: rgba(45, 255, 136, 0.22);
+      color: var(--walk);
     }
     .pill.danger { border-color: rgba(255, 93, 115, 0.6); color: var(--danger); }
 
@@ -300,24 +418,54 @@
     </div>
   </div>
 
-  <!-- Minimal 4-Button WebXR HUD -->
+  <!-- Guided Toy-Soldier WebXR HUD + Qwen QLoRA Flywheel Bar -->
   <div id="xr-hud">
-    <div class="hud-top">
-      <div class="hud-stats">
-        <div class="line-walk" id="hud-walk">WALK: 0 pts • 0.0m²</div>
-        <div class="line-depth" id="hud-depth">DEPTH: initializing...</div>
-        <div class="line-sync" id="hud-sync">Delta sync ready</div>
+    <div>
+      <div class="hud-top">
+        <div class="hud-stats">
+          <div class="line-walk" id="hud-walk">WALK: 0 pts • 0.0m²</div>
+          <div class="line-depth" id="hud-depth">DEPTH: initializing...</div>
+          <div class="line-sync" id="hud-sync">Delta sync ready</div>
+          <div class="line-scale" id="hud-scale">SCALE: uncalibrated • Gate 0.20m / 15°</div>
+        </div>
+        <canvas id="minimap" width="96" height="96"></canvas>
       </div>
-      <canvas id="minimap" width="96" height="96"></canvas>
+      <div id="nbv-banner" class="scale-warn">
+        <span id="nbv-tag">SCALE LOCK</span>
+        <span id="nbv-text">SCALE LOCK: Sweep past a doorframe or outlet</span>
+      </div>
     </div>
 
     <div id="toast">Ready</div>
 
-    <div class="hud-bottom">
-      <button class="pill on" id="btn-ar-mesh" type="button">AR MESH: ON</button>
-      <button class="pill" id="btn-floor" type="button">SET FLOOR</button>
-      <button class="pill danger" id="btn-reset" type="button">RESET</button>
-      <button class="pill" id="btn-exit" type="button">EXIT</button>
+    <div class="hud-footer">
+      <div id="flywheel-bar">
+        <div class="fw-row">
+          <select id="fw-cluster" class="fw-select" aria-label="Target Cluster">
+            <option value="cluster_01">cluster_01</option>
+          </select>
+          <select id="fw-archetype" class="fw-select" aria-label="Compound Collider Archetype">
+            <option value="wall_plane">wall_plane</option>
+            <option value="box_solid" selected>box_solid</option>
+            <option value="slab_with_legs">slab_with_legs</option>
+            <option value="under_clearance_cut">under_clearance_cut</option>
+          </select>
+        </div>
+        <div class="fw-row">
+          <button class="fw-btn approve" id="btn-fw-approve" type="button">Approve</button>
+          <button class="fw-btn nbv" id="btn-fw-rescan" type="button">Rescan Under (NBV)</button>
+          <button class="fw-btn detail" id="btn-fw-detail" type="button">Detail It</button>
+        </div>
+        <div id="fw-status">Flywheel ready • tap Approve, Rescan Under (NBV), or Detail It</div>
+      </div>
+
+      <div class="hud-bottom">
+        <button class="pill on" id="btn-ar-mesh" type="button">AR MESH: ON</button>
+        <button class="pill" id="btn-doorframe" type="button">2-PT DOORFRAME</button>
+        <button class="pill" id="btn-floor" type="button">SET FLOOR</button>
+        <button class="pill danger" id="btn-reset" type="button">RESET</button>
+        <button class="pill" id="btn-exit" type="button">EXIT</button>
+      </div>
     </div>
   </div>
 
@@ -351,6 +499,12 @@
     const WALK_STEP_M = 0.14;
     const DEPTH_INTERVAL_MS = 220;
     const SYNC_INTERVAL_MS = 1800;
+    const DOORFRAME_EXPECTED_WIDTH_M = 0.813;
+    const CALIB_GATE_DIST_M = 0.20;
+    const CALIB_GATE_YAW_DEG = 15;
+    const CALIB_GATE_MIN_INTERVAL_MS = 1200;
+    const DEFAULT_FOG_NBV_PROMPT = 'FOG OF WAR: Tilt down under chair to clear 0.11m toy-soldier crawlspace';
+    const DEFAULT_SCALE_NBV_PROMPT = 'SCALE LOCK: Sweep past a doorframe or outlet';
 
     const landing = document.getElementById('landing');
     const xrHud = document.getElementById('xr-hud');
@@ -363,6 +517,14 @@
     const hudWalk = document.getElementById('hud-walk');
     const hudDepth = document.getElementById('hud-depth');
     const hudSync = document.getElementById('hud-sync');
+    const hudScale = document.getElementById('hud-scale');
+    const nbvBanner = document.getElementById('nbv-banner');
+    const nbvTag = document.getElementById('nbv-tag');
+    const nbvText = document.getElementById('nbv-text');
+    const fwClusterSel = document.getElementById('fw-cluster');
+    const fwArchetypeSel = document.getElementById('fw-archetype');
+    const fwStatusEl = document.getElementById('fw-status');
+    const btnDoorframe = document.getElementById('btn-doorframe');
     const toastEl = document.getElementById('toast');
     const btnArMesh = document.getElementById('btn-ar-mesh');
     const minimapCanvas = document.getElementById('minimap');
@@ -456,7 +618,8 @@
 
     const arFeedbackGroup = new THREE.Group();
     const trailGroup = new THREE.Group();
-    scene.add(arFeedbackGroup, trailGroup);
+    const doorframeGroup = new THREE.Group();
+    scene.add(arFeedbackGroup, trailGroup, doorframeGroup);
     let showArMesh = true;
 
     // Live depth point-cloud preview ring buffer (900 height-colored dots in AR)
@@ -564,6 +727,235 @@
     let depthStatusText = 'waiting...';
     let depthUsingCpu = false;
     let lastArFeedback = null;
+
+    // 2-Point Doorframe Align, Calibration Gate & Flywheel HUD state
+    let doorframeMode = 'idle'; // 'idle' | 'pick_a' | 'pick_b'
+    let doorframeCornerA = null;
+    let doorframeOriginLocked = false;
+    let scaleFactor = 1.0;
+    let scaleConfidence = 0.0;
+    let lastGatePose = null;
+    let lastGateMs = 0;
+    let gateInFlight = false;
+    let gateTriggerCount = 0;
+
+    function renderNbvBanner(promptText) {
+      const msg = String(promptText || '').trim();
+      if (!msg) {
+        nbvBanner.classList.add('hidden');
+        return;
+      }
+      const upper = msg.toUpperCase();
+      const isScale = upper.includes('SCALE LOCK') || upper.includes('DOORFRAME') || upper.includes('OUTLET');
+      nbvBanner.classList.remove('hidden');
+      nbvBanner.classList.toggle('scale-warn', isScale);
+      nbvTag.textContent = isScale ? 'SCALE LOCK' : 'FOG OF WAR';
+      nbvText.textContent = msg;
+    }
+
+    function updateScaleHud() {
+      const originTxt = doorframeOriginLocked ? 'ORIGIN LOCKED' : 'Origin free';
+      const scaleTxt = scaleConfidence > 0
+        ? `${scaleFactor.toFixed(3)}x (${Math.round(scaleConfidence * 100)}%)`
+        : 'uncalibrated';
+      hudScale.textContent = `SCALE: ${scaleTxt} • ${originTxt} • Gate #${gateTriggerCount}`;
+    }
+
+    function refreshClusterSelector(ar) {
+      const list = ar?.clusters || ar?.stations || [];
+      if (!Array.isArray(list) || list.length === 0) return;
+      const prev = fwClusterSel.value;
+      fwClusterSel.innerHTML = '';
+      for (let i = 0; i < list.length; i++) {
+        const item = list[i];
+        const cid = String(item.cluster_id || item.id || `cluster_${i + 1}`);
+        const lbl = item.label ? `${cid} (${item.label})` : cid;
+        const opt = document.createElement('option');
+        opt.value = cid;
+        opt.textContent = lbl;
+        fwClusterSel.appendChild(opt);
+      }
+      const match = Array.from(fwClusterSel.options).find((o) => o.value === prev);
+      if (match) fwClusterSel.value = prev;
+    }
+
+    function addDoorframeMarker(pos3d) {
+      const dot = new THREE.Mesh(
+        new THREE.SphereGeometry(0.03, 10, 10),
+        new THREE.MeshBasicMaterial({ color: 0x2dff88 })
+      );
+      dot.position.copy(pos3d);
+      doorframeGroup.add(dot);
+    }
+
+    async function handleDoorframeTap() {
+      if (doorframeMode === 'idle') {
+        doorframeMode = 'pick_a';
+        doorframeCornerA = null;
+        disposeGroup(doorframeGroup);
+        btnDoorframe.textContent = 'DOOR: TAP A';
+        btnDoorframe.classList.add('align-active');
+        showToast('Aim at 0.813m doorframe Corner A & tap again');
+        renderNbvBanner('SCALE LOCK: Aim reticle at doorframe Corner A (0.813m), then tap DOOR: TAP A');
+        return;
+      }
+
+      const srcPos = reticleValid ? lastReticlePos.clone() : currentViewerPos.clone();
+      const xy = [+srcPos.x.toFixed(3), +(-srcPos.z).toFixed(3)];
+
+      if (doorframeMode === 'pick_a') {
+        doorframeCornerA = { xy, pos3d: srcPos.clone() };
+        doorframeMode = 'pick_b';
+        addDoorframeMarker(srcPos);
+        btnDoorframe.textContent = 'DOOR: TAP B';
+        showToast('Corner A locked — aim at Corner B & tap');
+        renderNbvBanner('SCALE LOCK: Aim reticle at doorframe Corner B (0.813m), then tap DOOR: TAP B');
+        return;
+      }
+
+      // pick_b -> submit 2-point doorframe align + accidental ruler scale check
+      const cornerA = doorframeCornerA.xy;
+      const cornerB = xy;
+      const obsW = Math.hypot(cornerB[0] - cornerA[0], cornerB[1] - cornerA[1]);
+      addDoorframeMarker(srcPos);
+      const baseLine = new THREE.Line(
+        new THREE.BufferGeometry().setFromPoints([doorframeCornerA.pos3d, srcPos]),
+        new THREE.LineBasicMaterial({ color: 0x2dff88 })
+      );
+      doorframeGroup.add(baseLine);
+
+      doorframeMode = 'idle';
+      btnDoorframe.textContent = '2-PT DOORFRAME';
+      btnDoorframe.classList.remove('align-active');
+
+      const alignPayload = {
+        corner_a: cornerA,
+        corner_b: cornerB,
+        expected_width_m: DOORFRAME_EXPECTED_WIDTH_M
+      };
+
+      try {
+        const res = await fetch('/api/doorframe-align', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(alignPayload)
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        doorframeOriginLocked = true;
+        scaleFactor = Number(data.scale_factor ?? (obsW > 0.05 ? DOORFRAME_EXPECTED_WIDTH_M / obsW : 1.0));
+        scaleConfidence = Number(data.scale_confidence ?? 0.94);
+        showToast(`Doorframe locked! w=${obsW.toFixed(2)}m -> ${scaleFactor.toFixed(3)}x`);
+        renderNbvBanner(DEFAULT_FOG_NBV_PROMPT);
+      } catch {
+        doorframeOriginLocked = true;
+        scaleFactor = obsW > 0.05 ? DOORFRAME_EXPECTED_WIDTH_M / obsW : 1.0;
+        scaleConfidence = 0.88;
+        showToast(`Doorframe locked (local) w=${obsW.toFixed(2)}m`);
+        renderNbvBanner(DEFAULT_FOG_NBV_PROMPT);
+      }
+
+      // Cross-register doorframe span as an accidental ruler (graceful offline catch)
+      if (obsW > 0.05) {
+        fetch('/api/accidental-ruler', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            cluster_id: fwClusterSel.value || 'doorframe_origin',
+            semantic_class: 'interior_doorframe',
+            axis: 'width',
+            observed_raw: +obsW.toFixed(4)
+          })
+        }).catch(() => {});
+      }
+
+      updateScaleHud();
+    }
+
+    async function evaluateCalibrationGate(prevPose, currPose) {
+      if (gateInFlight) return;
+      gateInFlight = true;
+      try {
+        const res = await fetch('/api/calibration-gate', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            prev_pose: prevPose,
+            curr_pose: currPose
+          })
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        gateTriggerCount += 1;
+        const conf = data.scale_confidence ?? data.scale_status?.confidence;
+        if (typeof conf === 'number' && !Number.isNaN(conf)) {
+          scaleConfidence = conf;
+        }
+        if (typeof data.scale_factor === 'number' && !Number.isNaN(data.scale_factor)) {
+          scaleFactor = data.scale_factor;
+        }
+        const prompts = Array.isArray(data.nbv_prompts) ? data.nbv_prompts : [];
+        if (prompts.length > 0) {
+          renderNbvBanner(prompts[0]);
+        } else if (!doorframeOriginLocked && scaleConfidence < 0.75) {
+          renderNbvBanner(DEFAULT_SCALE_NBV_PROMPT);
+        } else {
+          renderNbvBanner(DEFAULT_FOG_NBV_PROMPT);
+        }
+        updateScaleHud();
+      } catch {
+        gateTriggerCount += 1;
+        renderNbvBanner(doorframeOriginLocked ? DEFAULT_FOG_NBV_PROMPT : DEFAULT_SCALE_NBV_PROMPT);
+        updateScaleHud();
+      } finally {
+        gateInFlight = false;
+      }
+    }
+
+    async function postCompoundArchetype(clusterId, archetype) {
+      fwStatusEl.textContent = `Applying ${archetype} to ${clusterId}...`;
+      try {
+        const res = await fetch('/api/compound-collider', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            cluster_id: clusterId,
+            archetype
+          })
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        fwStatusEl.textContent = `Collider OK: ${clusterId} -> ${archetype}`;
+        showToast(`${clusterId}: ${archetype}`);
+      } catch {
+        fwStatusEl.textContent = `Collider local: ${clusterId} -> ${archetype} (offline)`;
+      }
+    }
+
+    async function postFlywheelFeedback(userFeedback, action) {
+      const clusterId = fwClusterSel.value || 'cluster_01';
+      const overrideArchetype = fwArchetypeSel.value || 'box_solid';
+      fwStatusEl.textContent = `Sending ${action} (${clusterId})...`;
+      if (action === 'rescan_under_nbv') {
+        renderNbvBanner(DEFAULT_FOG_NBV_PROMPT);
+      }
+      try {
+        const res = await fetch('/api/flywheel/feedback', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            cluster_id: clusterId,
+            user_feedback: userFeedback,
+            override_archetype: overrideArchetype,
+            action
+          })
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        fwStatusEl.textContent = `Flywheel OK: ${clusterId} • ${action} (${userFeedback})`;
+        showToast(`Flywheel: ${action}`);
+      } catch {
+        fwStatusEl.textContent = `Flywheel local: ${clusterId} • ${action} (offline)`;
+      }
+    }
 
     function updateHud() {
       const area = lastArFeedback?.stats?.walkable_area_m2;
@@ -717,6 +1109,21 @@
       rebuildArOverlay(lastArFeedback);
     });
 
+    btnDoorframe.addEventListener('click', () => handleDoorframeTap());
+    fwArchetypeSel.addEventListener('change', () => {
+      const cid = fwClusterSel.value || 'cluster_01';
+      postCompoundArchetype(cid, fwArchetypeSel.value);
+    });
+    document.getElementById('btn-fw-approve').addEventListener('click', () => {
+      postFlywheelFeedback('approved', 'approve');
+    });
+    document.getElementById('btn-fw-rescan').addEventListener('click', () => {
+      postFlywheelFeedback('edited', 'rescan_under_nbv');
+    });
+    document.getElementById('btn-fw-detail').addEventListener('click', () => {
+      postFlywheelFeedback('edited', 'detail_visual');
+    });
+
     document.getElementById('btn-floor').addEventListener('click', () => {
       if (!reticleValid) { showToast('Aim at floor first'); return; }
       floorY = +lastReticlePos.y.toFixed(3);
@@ -748,6 +1155,18 @@
       visGeo.setDrawRange(0, 0);
       while (trailGroup.children.length) trailGroup.remove(trailGroup.children[0]);
       disposeGroup(arFeedbackGroup);
+      disposeGroup(doorframeGroup);
+      doorframeMode = 'idle';
+      doorframeCornerA = null;
+      doorframeOriginLocked = false;
+      scaleFactor = 1.0;
+      scaleConfidence = 0.0;
+      lastGatePose = null;
+      gateTriggerCount = 0;
+      btnDoorframe.textContent = '2-PT DOORFRAME';
+      btnDoorframe.classList.remove('align-active');
+      renderNbvBanner(DEFAULT_SCALE_NBV_PROMPT);
+      updateScaleHud();
       updateHud();
       drawMinimap();
       syncDelta(true);
@@ -792,6 +1211,7 @@
         hudSync.textContent = `Δ #${syncCount} • ${(bodyStr.length / 1024).toFixed(1)}KB • ${ms}ms`;
         if (body.ar) {
           lastArFeedback = body.ar;
+          refreshClusterSelector(body.ar);
           rebuildArOverlay(body.ar);
           updateHud();
           drawMinimap();
@@ -816,6 +1236,8 @@
     const tmpQuat = new THREE.Quaternion();
     const tmpScale = new THREE.Vector3();
     const tmpNormal = new THREE.Vector3();
+    const tmpCamQuat = new THREE.Quaternion();
+    const tmpCamEuler = new THREE.Euler(0, 0, 0, 'YXZ');
     const viewMat = new THREE.Matrix4();
     const tmpPt = new THREE.Vector3();
     let loggedFirstDepth = false;
@@ -838,6 +1260,41 @@
         if (viewerPose) {
           const t = viewerPose.transform;
           currentViewerPos.set(t.position.x, t.position.y, t.position.z);
+
+          // Keyframe Movement Calibration Gate (>= 0.20m translation or >= 15 deg yaw)
+          if (timestamp - lastGateMs >= CALIB_GATE_MIN_INTERVAL_MS && !gateInFlight) {
+            const q = t.orientation;
+            tmpCamQuat.set(q.x, q.y, q.z, q.w);
+            tmpCamEuler.setFromQuaternion(tmpCamQuat, 'YXZ');
+            const yawDeg = THREE.MathUtils.radToDeg(tmpCamEuler.y);
+            const currPose = {
+              x: +currentViewerPos.x.toFixed(3),
+              y: +(-currentViewerPos.z).toFixed(3),
+              z: +(currentViewerPos.y - (floorY ?? 0)).toFixed(3),
+              yaw_deg: +yawDeg.toFixed(1)
+            };
+            let shouldTrigger = false;
+            if (!lastGatePose) {
+              shouldTrigger = true;
+            } else {
+              const transDelta = Math.hypot(
+                currPose.x - lastGatePose.x,
+                currPose.y - lastGatePose.y,
+                currPose.z - lastGatePose.z
+              );
+              const rawYaw = Math.abs(currPose.yaw_deg - lastGatePose.yaw_deg) % 360;
+              const yawDelta = Math.min(rawYaw, 360 - rawYaw);
+              if (transDelta >= CALIB_GATE_DIST_M || yawDelta >= CALIB_GATE_YAW_DEG) {
+                shouldTrigger = true;
+              }
+            }
+            if (shouldTrigger) {
+              const prevPose = lastGatePose;
+              lastGatePose = currPose;
+              lastGateMs = timestamp;
+              evaluateCalibrationGate(prevPose, currPose);
+            }
+          }
 
           const dist = lastWalkPos
             ? Math.hypot(currentViewerPos.x - lastWalkPos.x, currentViewerPos.z - lastWalkPos.z)

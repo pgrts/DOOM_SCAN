@@ -1,0 +1,2 @@
+You have 1 background task(s) currently running:
+[{"taskId":"3a82502d-80d7-441b-b1c5-a1f700214c02/task-5","toolName":"schedule","toolSummary":"cron (every 3 minutes)","description":"Cron: */3 * * * *, Prompt: [monitor] tick: check the swarm for a stall","startTime":"2026-12-22T18:13:33Z","logUri":"file:///C:/Users/mitch/.gemini/antigravity-cli/brain/3a82502d-80d7-441b-b1c5-a1f700214c02/.system_generated/tasks/task-5.log","isDaemon":true}]

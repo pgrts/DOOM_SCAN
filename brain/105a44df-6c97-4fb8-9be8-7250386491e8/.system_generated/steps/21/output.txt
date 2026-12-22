@@ -1,0 +1,15 @@
+Command exited with code 0.
+
+Command output:
+
+web\preview.html:587:    // ===================== COMPOUND COLLIDERS & FOG-OF-WAR DERIVATION =====================
+web\preview.html:679:    // ===================== CLUSTER INSPECTOR & FLYWHEEL PANEL =====================
+web\preview.html:795:    // ===================== ACCIDENTAL RULER QUICK-TAG =====================
+web\preview.html:840:    // ===================== CALIBRATION GATE CHECK =====================
+web\preview.html:866:    // ===================== 3D HEIGHTMAP + STAGED LoD VIEWER =====================
+web\preview.html:1132:    // ===================== 11CM TOY-SOLDIER NPC SANDBOX SIMULATION =====================
+web\preview.html:1313:    // ===================== PRIVACY-SAFE ASYNC MULTIPLAYER EXPORT =====================
+web\preview.html:1368:    // ===================== 2D TOP-DOWN HEIGHTMAP + LoD + DOORFRAME =====================
+web\preview.html:1681:    // ===================== SERVER SYNC =====================
+
+

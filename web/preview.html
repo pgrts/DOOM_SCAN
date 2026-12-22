@@ -584,7 +584,7 @@
       });
     });
 
-    // ===================== COMPOUND COLLIDERS & FOG-OF-WAR DERIVATION =====================
+    // --------------------- COMPOUND COLLIDERS & FOG-OF-WAR DERIVATION ---------------------
     function inferDefaultArchetype(item) {
       if (item.archetype) return item.archetype;
       const lbl = String(item.label || item.semantic_class || item.id || '').toLowerCase();
@@ -676,7 +676,7 @@
       return cells;
     }
 
-    // ===================== CLUSTER INSPECTOR & FLYWHEEL PANEL =====================
+    // --------------------- CLUSTER INSPECTOR & FLYWHEEL PANEL ---------------------
     const selCluster = document.getElementById('sel-cluster');
     const selArchetype = document.getElementById('sel-archetype');
     const clusterMetaEl = document.getElementById('cluster-meta');
@@ -792,7 +792,7 @@
     document.getElementById('btn-fw-rescan').addEventListener('click', () => submitFlywheelFeedback('edited', 'rescan_under_nbv'));
     document.getElementById('btn-fw-detail').addEventListener('click', () => submitFlywheelFeedback('edited', 'detail_visual'));
 
-    // ===================== ACCIDENTAL RULER QUICK-TAG =====================
+    // --------------------- ACCIDENTAL RULER QUICK-TAG ---------------------
     const rulerClassEl = document.getElementById('ruler-class');
     const rulerAxisEl = document.getElementById('ruler-axis');
     const rulerObsEl = document.getElementById('ruler-observed');
@@ -837,7 +837,7 @@
       }
     });
 
-    // ===================== CALIBRATION GATE CHECK =====================
+    // --------------------- CALIBRATION GATE CHECK ---------------------
     document.getElementById('btn-calib-gate').addEventListener('click', async () => {
       const logEl = document.getElementById('preview-nbv-log');
       const prevPose = { x: 0.0, y: 0.0, yaw_deg: 0.0 };
@@ -863,7 +863,7 @@
       }
     });
 
-    // ===================== 3D HEIGHTMAP + STAGED LoD VIEWER =====================
+    // --------------------- 3D HEIGHTMAP + STAGED LoD VIEWER ---------------------
     const scene3 = new THREE.Scene();
     scene3.background = new THREE.Color(0x060a0e);
     const cam3 = new THREE.PerspectiveCamera(58, 1, 0.05, 80);
@@ -1129,7 +1129,7 @@
       }
     }
 
-    // ===================== 11CM TOY-SOLDIER NPC SANDBOX SIMULATION =====================
+    // --------------------- 11CM TOY-SOLDIER NPC SANDBOX SIMULATION ---------------------
     function spawnToySoldier() {
       const walkBlocks = latestPreview?.walkable_blocks || [];
       let sx = 0, sy = 0;
@@ -1310,7 +1310,7 @@
       draw2d();
     });
 
-    // ===================== PRIVACY-SAFE ASYNC MULTIPLAYER EXPORT =====================
+    // --------------------- PRIVACY-SAFE ASYNC MULTIPLAYER EXPORT ---------------------
     document.getElementById('btn-export-twin').addEventListener('click', async () => {
       const logEl = document.getElementById('twin-export-log');
       logEl.textContent = 'Fetching privacy-safe async multiplayer twin from /api/multiplayer-twin...';
@@ -1365,7 +1365,7 @@
     }
     animate();
 
-    // ===================== 2D TOP-DOWN HEIGHTMAP + LoD + DOORFRAME =====================
+    // --------------------- 2D TOP-DOWN HEIGHTMAP + LoD + DOORFRAME ---------------------
     function resize2d() {
       const r = canvas2d.parentElement.getBoundingClientRect();
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -1678,7 +1678,7 @@
       await fetchPreview();
     });
 
-    // ===================== SERVER SYNC =====================
+    // --------------------- SERVER SYNC ---------------------
     async function fetchPreview() {
       const qs = new URLSearchParams(getParams()).toString();
       try {
