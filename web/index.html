@@ -896,7 +896,8 @@
         }
         const prompts = Array.isArray(data.nbv_prompts) ? data.nbv_prompts : [];
         if (prompts.length > 0) {
-          renderNbvBanner(prompts[0]);
+          const firstPrompt = typeof prompts[0] === 'string' ? prompts[0] : (prompts[0]?.prompt || '');
+          renderNbvBanner(firstPrompt || DEFAULT_FOG_NBV_PROMPT);
         } else if (!doorframeOriginLocked && scaleConfidence < 0.75) {
           renderNbvBanner(DEFAULT_SCALE_NBV_PROMPT);
         } else {

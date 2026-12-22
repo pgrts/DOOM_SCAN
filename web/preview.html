@@ -249,7 +249,7 @@
   <div class="layout">
     <div class="main-pane">
       <div class="toolbar">
-        <div class="brand">DOOM_SCAN // TOY-SOLDIER DIGITAL TWIN</div>
+        <div class="brand">DOOM_SCAN // 2.5D HEIGHTMAP &bull; TOY-SOLDIER DIGITAL TWIN</div>
         <div class="row">
           <button class="btn tab-active" id="tab-3d" type="button">3D Heightmap</button>
           <button class="btn" id="tab-2d" type="button">2D Top-Down + Carve Station</button>
@@ -850,7 +850,9 @@
         });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = await res.json();
-        const prompts = Array.isArray(data.nbv_prompts) ? data.nbv_prompts : [];
+        const prompts = Array.isArray(data.nbv_prompts)
+          ? data.nbv_prompts.map((p) => (typeof p === 'string' ? p : (p?.prompt || JSON.stringify(p))))
+          : [];
         const conf = data.scale_confidence ?? data.scale_status?.confidence ?? metricScaleConfidence;
         metricScaleConfidence = Number(conf || 0);
         document.getElementById('scale-readout').textContent = `Scale: ${metricScaleFactor.toFixed(3)}x (${Math.round(metricScaleConfidence * 100)}%)`;

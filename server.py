@@ -1,6 +1,15 @@
 """Local PC server for DOOM_SCAN 2.5D (Pixel 8a WebXR depth scanner + Blender 5.2 bridge).
 
-Zero external Python dependencies (stdlib only; tested on Python 3.12-3.14).
+Serves the Pixel 8a WebXR scanner (`/`), PC 2.5D/3D Level-Designer & Toy-Soldier
+preview (`/preview`), live Blender `:9876` push, and JSON REST routes for:
+- Metric anchor & MAGE accidental-ruler MAP scale calibration
+- 2-point doorframe persistent world origin alignment
+- Tri-state Fog-of-War headroom, 11cm toy-soldier clearance & 20cm/15-deg calibration gate
+- 4-archetype compound collider sculpting & Qwen QLoRA flywheel feedback logging
+- Open-model inspection, offline teacher distillation, LOD0-LOD2 digital twins &
+  privacy-safe async multiplayer twin export.
+
+Zero external Python dependencies (stdlib only; tested on Python 3.10-3.14).
 
 Usage on Windows:
     python server.py
@@ -28,11 +37,20 @@ from urllib.parse import parse_qs, urlparse
 from blender_bridge import BlenderBridgeError, push_doom_blockout
 from doom_core import (
     BlockoutParams,
+    analyze_walkable_headroom,
     apply_scan_delta,
     generate_sample_apartment_scan,
     ingest_point_cloud_to_depth_points,
     normalize_scan,
     solve_heightmap,
+)
+from doom_mcp_server import (
+    DoomMcpServer,
+    _compute_scale_status_from_scan,
+)
+from open_models.flywheel_logger import (
+    DEFAULT_FLYWHEEL_PATH,
+    load_trajectory_records,
 )
 
 REPO_ROOT = Path(__file__).resolve().parent
@@ -99,8 +117,15 @@ def parse_blockout_params(mapping: dict[str, Any]) -> BlockoutParams:
     ).clamped()
 
 
+def _first_query_val(qs: dict[str, list[str]], key: str, default: Any = None) -> Any:
+    raw = qs.get(key)
+    if not raw:
+        return default
+    return raw[0]
+
+
 class ScanServerState:
-    """Thread-safe shared state for scan persistence and live Blender auto-push."""
+    """Thread-safe shared state for scan persistence, MCP tool dispatch, and live Blender push."""
 
     def __init__(
         self,
@@ -110,19 +135,33 @@ class ScanServerState:
         blender_host: str = "127.0.0.1",
         blender_port: int = 9876,
         default_params: BlockoutParams | None = None,
+        flywheel_path: Path | None = None,
     ) -> None:
-        self.scan_path = scan_path
+        self.scan_path = Path(scan_path).resolve()
         self.lan_url = lan_url
         self.live_blender = live_blender
         self.blender_host = blender_host
         self.blender_port = blender_port
         self.default_params = (default_params or BlockoutParams()).clamped()
+        if flywheel_path is not None:
+            self.flywheel_path = Path(flywheel_path).resolve()
+        elif self.scan_path == DEFAULT_SCAN_PATH.resolve():
+            self.flywheel_path = (REPO_ROOT / DEFAULT_FLYWHEEL_PATH).resolve()
+        else:
+            self.flywheel_path = (self.scan_path.parent / "flywheel_trajectories.jsonl").resolve()
+
         self.lock = threading.Lock()
         self.last_blender_push = 0.0
         self.sync_counter = 0
         self._blender_push_lock = threading.Lock()
 
         self.scan_path.parent.mkdir(parents=True, exist_ok=True)
+        self.mcp = DoomMcpServer(
+            blender_host=self.blender_host,
+            blender_port=self.blender_port,
+            default_scan_path=self.scan_path,
+            flywheel_path=self.flywheel_path,
+        )
 
     def _empty_scan(self) -> dict[str, Any]:
         return {
@@ -168,6 +207,14 @@ class ScanServerState:
             tmp_path.replace(self.scan_path)
             self.sync_counter += 1
             return merged
+
+    def ensure_scan_exists(self) -> Path:
+        if not self.scan_path.exists():
+            if SAMPLE_SCAN_PATH.exists():
+                self.write_raw_scan(json.loads(SAMPLE_SCAN_PATH.read_text(encoding="utf-8")))
+            else:
+                self.write_raw_scan(generate_sample_apartment_scan())
+        return self.scan_path
 
     def trigger_live_blender_async(self, params: BlockoutParams | None = None) -> None:
         if not self.live_blender:
@@ -258,6 +305,7 @@ def make_handler(state: ScanServerState) -> type[BaseHTTPRequestHandler]:
                         "ok": True,
                         "lan_url": state.lan_url,
                         "scan_path": str(state.scan_path),
+                        "flywheel_path": str(state.flywheel_path),
                         "live_blender": state.live_blender,
                         "blender_target": f"{state.blender_host}:{state.blender_port}",
                         "sync_counter": state.sync_counter,
@@ -273,7 +321,14 @@ def make_handler(state: ScanServerState) -> type[BaseHTTPRequestHandler]:
                 qs = parse_qs(parsed.query)
                 params = parse_blockout_params(qs) if qs else state.default_params
                 raw_scan = state.read_raw_scan()
-                solved = solve_heightmap(normalize_scan(raw_scan), params)
+                norm_scan = normalize_scan(raw_scan)
+                solved = solve_heightmap(norm_scan, params)
+                preview_dict = solved.to_preview_dict()
+                if raw_scan.get("compound_colliders"):
+                    preview_dict["compound_colliders"] = raw_scan["compound_colliders"]
+                if raw_scan.get("doorframe_origin"):
+                    preview_dict["doorframe_origin"] = raw_scan["doorframe_origin"]
+                preview_dict["scale_status"] = _compute_scale_status_from_scan(raw_scan)
                 # Send lightweight raw_scan summary (omit huge raw depth_points list in preview poll)
                 light_raw = {k: v for k, v in raw_scan.items() if k != "depth_points"}
                 light_raw["depth_points_count"] = len(raw_scan.get("depth_points", []) or [])
@@ -283,7 +338,73 @@ def make_handler(state: ScanServerState) -> type[BaseHTTPRequestHandler]:
                         "lan_url": state.lan_url,
                         "scan_path": str(state.scan_path),
                         "raw_scan": light_raw,
-                        "preview": solved.to_preview_dict(),
+                        "preview": preview_dict,
+                    },
+                )
+                return
+
+            if path == "/api/headroom":
+                try:
+                    qs = parse_qs(parsed.query)
+                    params = parse_blockout_params(qs) if qs else state.default_params
+                    raw_scan = state.read_raw_scan()
+                    analysis = analyze_walkable_headroom(
+                        normalize_scan(raw_scan),
+                        params=params,
+                        agent_height_m=float(_first_query_val(qs, "agent_height_m", 1.75)),
+                        crouch_height_m=float(_first_query_val(qs, "crouch_height_m", 0.90)),
+                        toy_soldier_height_m=float(_first_query_val(qs, "toy_soldier_height_m", 0.11)),
+                        toy_soldier_radius_m=float(_first_query_val(qs, "toy_soldier_radius_m", 0.035)),
+                    )
+                    self._send_json(200, {"ok": True, "headroom": analysis.to_dict()})
+                except Exception as exc:
+                    self._send_json(400, {"ok": False, "error": str(exc)})
+                return
+
+            if path == "/api/prompts":
+                try:
+                    qs = parse_qs(parsed.query)
+                    tpl = _first_query_val(qs, "template") or _first_query_val(qs, "template_name")
+                    args: dict[str, Any] = {"include_tool_schemas": True}
+                    if tpl:
+                        args["template_name"] = str(tpl)
+                    res = state.mcp.call_tool("get_agent_prompts", args)
+                    self._send_json(200, res)
+                except KeyError as exc:
+                    self._send_json(404, {"ok": False, "error": str(exc)})
+                except Exception as exc:
+                    self._send_json(400, {"ok": False, "error": str(exc)})
+                return
+
+            if path == "/api/multiplayer-twin":
+                try:
+                    qs = parse_qs(parsed.query)
+                    args = {
+                        "lod_level": int(_first_query_val(qs, "lod_level", 1)),
+                        "target_max_tris": int(_first_query_val(qs, "target_max_tris", 5000)),
+                    }
+                    if state.scan_path.exists():
+                        args["scan_path"] = str(state.scan_path)
+                    payload = state.mcp.call_tool("export_multiplayer_twin", args)
+                    self._send_json(200, payload)
+                except Exception as exc:
+                    self._send_json(500, {"ok": False, "error": str(exc)})
+                return
+
+            if path == "/api/flywheel":
+                records = load_trajectory_records(state.flywheel_path)
+                feedback_counts: dict[str, int] = {}
+                for rec in records:
+                    fb = str((rec.get("outcome") or {}).get("user_feedback", "pending"))
+                    feedback_counts[fb] = feedback_counts.get(fb, 0) + 1
+                self._send_json(
+                    200,
+                    {
+                        "ok": True,
+                        "flywheel_path": str(state.flywheel_path),
+                        "total_records": len(records),
+                        "feedback_counts": feedback_counts,
+                        "recent_records": records[-10:],
                     },
                 )
                 return
@@ -328,7 +449,7 @@ def make_handler(state: ScanServerState) -> type[BaseHTTPRequestHandler]:
                 return
 
             if path == "/api/pointcloud":
-                # Drop-in ingest for offline GTX 1660 Depth Anything / MASt3R / VGGT point clouds
+                # Drop-in ingest for offline Depth Anything / MASt3R / VGGT / MapAnything point clouds
                 try:
                     body = self._read_json_body()
                     pts = body.get("points", [])
@@ -399,8 +520,7 @@ def make_handler(state: ScanServerState) -> type[BaseHTTPRequestHandler]:
                 try:
                     body = self._read_json_body()
                     params = parse_blockout_params(body) if body else state.default_params
-                    if not state.scan_path.exists():
-                        state.write_raw_scan(generate_sample_apartment_scan())
+                    state.ensure_scan_exists()
                     result = push_doom_blockout(
                         scan_path=state.scan_path,
                         params=params,
@@ -414,6 +534,109 @@ def make_handler(state: ScanServerState) -> type[BaseHTTPRequestHandler]:
                     self._send_json(502, {"ok": False, "error": str(exc)})
                 except Exception as exc:
                     self._send_json(500, {"ok": False, "error": str(exc)})
+                return
+
+            # --- New Guided RoomPlan Flywheel, Anchor, Headroom, Open-Model & Twin REST routes ---
+            if path == "/api/headroom":
+                try:
+                    body = self._read_json_body()
+                    res = state.mcp.call_tool("analyze_walkable_and_headroom", body)
+                    self._send_json(200, res)
+                except Exception as exc:
+                    self._send_json(400, {"ok": False, "error": str(exc)})
+                return
+
+            if path == "/api/anchors/calibrate":
+                try:
+                    body = self._read_json_body()
+                    res = state.mcp.call_tool("calibrate_open_model_depth", body)
+                    self._send_json(200, res)
+                except Exception as exc:
+                    self._send_json(400, {"ok": False, "error": str(exc)})
+                return
+
+            if path == "/api/models/inspect":
+                try:
+                    body = self._read_json_body()
+                    res = state.mcp.call_tool("inspect_open_models", body)
+                    self._send_json(200, res)
+                except PermissionError as exc:
+                    self._send_json(403, {"ok": False, "error": str(exc)})
+                except Exception as exc:
+                    self._send_json(400, {"ok": False, "error": str(exc)})
+                return
+
+            if path == "/api/digital-twin":
+                try:
+                    body = self._read_json_body()
+                    body.setdefault("dry_run", True)
+                    if not body.get("dry_run"):
+                        state.ensure_scan_exists()
+                    res = state.mcp.call_tool("build_digital_twin", body)
+                    self._send_json(200, res)
+                except BlenderBridgeError as exc:
+                    self._send_json(502, {"ok": False, "error": str(exc)})
+                except Exception as exc:
+                    self._send_json(400, {"ok": False, "error": str(exc)})
+                return
+
+            if path == "/api/distill":
+                try:
+                    body = self._read_json_body()
+                    res = state.mcp.call_tool("generate_distillation_dataset", body)
+                    self._send_json(200, res)
+                except Exception as exc:
+                    self._send_json(400, {"ok": False, "error": str(exc)})
+                return
+
+            if path == "/api/doorframe-align":
+                try:
+                    body = self._read_json_body()
+                    body.setdefault("actor", "human_designer")
+                    res = state.mcp.call_tool("align_doorframe_origin", body)
+                    self._send_json(200, res)
+                except Exception as exc:
+                    self._send_json(400, {"ok": False, "error": str(exc)})
+                return
+
+            if path == "/api/accidental-ruler":
+                try:
+                    body = self._read_json_body()
+                    body.setdefault("actor", "human_designer")
+                    res = state.mcp.call_tool("register_accidental_ruler", body)
+                    self._send_json(200, res)
+                except Exception as exc:
+                    self._send_json(400, {"ok": False, "error": str(exc)})
+                return
+
+            if path == "/api/calibration-gate":
+                try:
+                    body = self._read_json_body()
+                    res = state.mcp.call_tool("evaluate_calibration_gate", body)
+                    self._send_json(200, res)
+                except Exception as exc:
+                    self._send_json(400, {"ok": False, "error": str(exc)})
+                return
+
+            if path == "/api/compound-collider":
+                try:
+                    body = self._read_json_body()
+                    body.setdefault("actor", "human_designer")
+                    res = state.mcp.call_tool("fit_compound_collider", body)
+                    self._send_json(200, res)
+                except BlenderBridgeError as exc:
+                    self._send_json(502, {"ok": False, "error": str(exc)})
+                except Exception as exc:
+                    self._send_json(400, {"ok": False, "error": str(exc)})
+                return
+
+            if path == "/api/flywheel/feedback":
+                try:
+                    body = self._read_json_body()
+                    res = state.mcp.call_tool("record_flywheel_feedback", body)
+                    self._send_json(200, res)
+                except Exception as exc:
+                    self._send_json(400, {"ok": False, "error": str(exc)})
                 return
 
             self._send_json(404, {"error": f"Not found: {path}"})
@@ -455,6 +678,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--host", default="0.0.0.0", help="Bind address (default: 0.0.0.0)")
     p.add_argument("--port", type=int, default=8000, help="HTTP port (default: 8000)")
     p.add_argument("--scan-file", default=str(DEFAULT_SCAN_PATH), help="Path to apartment_scan.json")
+    p.add_argument("--flywheel-file", default=None, help="Path to flywheel_trajectories.jsonl")
     p.add_argument(
         "--live-blender",
         action="store_true",
@@ -483,6 +707,7 @@ def main(argv: list[str] | None = None) -> None:
         blender_host=args.blender_host,
         blender_port=args.blender_port,
         default_params=default_params,
+        flywheel_path=Path(args.flywheel_file).resolve() if args.flywheel_file else None,
     )
 
     server = ThreadingHTTPServer((args.host, args.port), make_handler(state))
@@ -497,11 +722,12 @@ def main(argv: list[str] | None = None) -> None:
         server.socket = ctx.wrap_socket(server.socket, server_side=True)
 
     print("=" * 68)
-    print("  DOOM_SCAN 2.5D SERVER READY (WALKABLE + OOB_HEIGHT @ 0.10m)")
+    print("  DOOM_SCAN 2.5D SERVER READY (WALKABLE + OOB_HEIGHT + TWIN FLYWHEEL)")
     print("=" * 68)
     print(f"  PC 2.5D Viewer & Blender Push : {scheme}://localhost:{args.port}/preview")
     print(f"  Pixel 8a WebXR Depth Scanner  : {lan_url}")
     print(f"  Scan JSON Output              : {state.scan_path}")
+    print(f"  Qwen QLoRA Flywheel JSONL     : {state.flywheel_path}")
     print(f"  Live Blender Push (:9876)     : {'ON' if args.live_blender else 'OFF (use --live-blender or /preview)'}")
     if not args.https:
         print("-" * 68)

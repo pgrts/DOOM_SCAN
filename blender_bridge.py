@@ -227,3 +227,160 @@ def run_headless_blender(
             f"Headless Blender exited with code {proc.returncode}:\n{proc.stderr[-1000:]}"
         )
     return {"stdout": proc.stdout[-1000:]}
+
+
+def _coerce_blockout_params_dict(params: BlockoutParams | dict[str, Any] | None) -> dict[str, Any]:
+    if isinstance(params, BlockoutParams):
+        return asdict(params.clamped())
+    if isinstance(params, dict):
+        allowed = set(BlockoutParams.__dataclass_fields__.keys())
+        filtered = {k: v for k, v in params.items() if k in allowed and v is not None}
+        return asdict(BlockoutParams(**filtered).clamped())
+    return asdict(BlockoutParams())
+
+
+def _coerce_twin_params_dict(twin_params: Any) -> dict[str, Any]:
+    if twin_params is None:
+        return {}
+    if hasattr(twin_params, "__dataclass_fields__"):
+        return asdict(twin_params)
+    if isinstance(twin_params, dict):
+        return {k: v for k, v in twin_params.items() if v is not None}
+    raise TypeError(f"Unsupported twin_params type: {type(twin_params).__name__}")
+
+
+def push_digital_twin(
+    scan_path: str | Path,
+    blockout_params: BlockoutParams | dict[str, Any] | None = None,
+    twin_params: Any = None,
+    repo_root: str | Path | None = None,
+    host: str = "127.0.0.1",
+    port: int = 9876,
+    export_glb_path: str | Path | None = None,
+    save_blend_path: str | Path | None = None,
+    timeout: float = 45.0,
+) -> dict[str, Any]:
+    """Trigger parameterized LOD0-LOD2 digital twin generation inside running Blender (:9876)."""
+    root = Path(repo_root or Path(__file__).resolve().parent).resolve()
+    scan_abs = Path(scan_path).resolve()
+    bp_dict = _coerce_blockout_params_dict(blockout_params)
+    tp_dict = _coerce_twin_params_dict(twin_params)
+    export_str = str(Path(export_glb_path).resolve()) if export_glb_path else None
+    save_str = str(Path(save_blend_path).resolve()) if save_blend_path else None
+
+    code = f"""
+import importlib, json, sys
+repo_root = {str(root)!r}
+if repo_root not in sys.path:
+    sys.path.insert(0, repo_root)
+import doom_core
+import metric_anchors
+import blender_scripts.digital_twin_lod as digital_twin_lod
+importlib.reload(doom_core)
+importlib.reload(metric_anchors)
+importlib.reload(digital_twin_lod)
+res = digital_twin_lod.build_digital_twin(
+    scan_path={str(scan_abs)!r},
+    blockout_params={bp_dict!r},
+    twin_params={tp_dict!r},
+    export_glb_path={export_str!r},
+    save_blend_path={save_str!r},
+)
+print({RESULT_MARKER!r} + json.dumps(res))
+""".strip()
+
+    resp = send_blender_command("execute_code", {"code": code}, host=host, port=port, timeout=timeout)
+    return _extract_marked_json(resp)
+
+
+def push_single_cluster_replace(
+    cluster_id: str,
+    archetype: str,
+    bounds: dict[str, Any],
+    *,
+    seat_height_m: float | None = None,
+    leg_radius_m: float = 0.025,
+    clearance_z_m: float = 0.14,
+    carve_under: bool = True,
+    collection_name: str = "DOOM_DIGITAL_TWIN",
+    lod_level: int = 1,
+    label: str | None = None,
+    repo_root: str | Path | None = None,
+    host: str = "127.0.0.1",
+    port: int = 9876,
+    timeout: float = 20.0,
+) -> dict[str, Any]:
+    """Hot-replace a single compound-collider cluster inside running Blender without rebuilding the room."""
+    root = Path(repo_root or Path(__file__).resolve().parent).resolve()
+    code = f"""
+import importlib, json, sys
+repo_root = {str(root)!r}
+if repo_root not in sys.path:
+    sys.path.insert(0, repo_root)
+import blender_scripts.digital_twin_lod as digital_twin_lod
+importlib.reload(digital_twin_lod)
+res = digital_twin_lod.replace_single_cluster(
+    cluster_id={str(cluster_id)!r},
+    archetype={str(archetype)!r},
+    bounds={dict(bounds)!r},
+    seat_height_m={seat_height_m!r},
+    leg_radius_m={float(leg_radius_m)!r},
+    clearance_z_m={float(clearance_z_m)!r},
+    carve_under={bool(carve_under)!r},
+    collection_name={str(collection_name)!r},
+    lod_level={int(lod_level)!r},
+    label={label!r},
+)
+print({RESULT_MARKER!r} + json.dumps(res))
+""".strip()
+
+    resp = send_blender_command("execute_code", {"code": code}, host=host, port=port, timeout=timeout)
+    return _extract_marked_json(resp)
+
+
+def run_headless_digital_twin(
+    blender_exe: str,
+    scan_path: str | Path,
+    blockout_params: BlockoutParams | dict[str, Any] | None = None,
+    twin_params: Any = None,
+    save_blend_path: str | Path | None = None,
+    export_glb_path: str | Path | None = None,
+    export_multiplayer_json_path: str | Path | None = None,
+    repo_root: str | Path | None = None,
+) -> dict[str, Any]:
+    """Invoke blender_scripts/digital_twin_lod.py in headless Blender --background mode."""
+    root = Path(repo_root or Path(__file__).resolve().parent).resolve()
+    script_path = root / "blender_scripts" / "digital_twin_lod.py"
+    bp_dict = _coerce_blockout_params_dict(blockout_params)
+    tp_dict = _coerce_twin_params_dict(twin_params)
+
+    cmd = [
+        blender_exe,
+        "--background",
+        "--python",
+        str(script_path),
+        "--",
+        "--scan",
+        str(Path(scan_path).resolve()),
+        "--blockout-params-json",
+        json.dumps(bp_dict),
+        "--twin-params-json",
+        json.dumps(tp_dict),
+    ]
+    if save_blend_path:
+        cmd.extend(["--save-blend", str(Path(save_blend_path).resolve())])
+    if export_glb_path:
+        cmd.extend(["--export-glb", str(Path(export_glb_path).resolve())])
+    if export_multiplayer_json_path:
+        cmd.extend(["--export-multiplayer-json", str(Path(export_multiplayer_json_path).resolve())])
+
+    proc = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=180)
+    for line in reversed(proc.stdout.splitlines()):
+        if RESULT_MARKER in line:
+            return json.loads(line.split(RESULT_MARKER, 1)[1].strip())
+    if proc.returncode != 0:
+        raise BlenderBridgeError(
+            f"Headless Blender digital twin exited with code {proc.returncode}:\n{proc.stderr[-1000:]}"
+        )
+    return {"stdout": proc.stdout[-1000:]}
+

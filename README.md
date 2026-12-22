@@ -1,84 +1,123 @@
-# DOOM_SCAN 2.5D
+# DOOM_SCAN 2.5D — Guided RoomPlan Flywheel & Toy-Soldier Digital Twin
 
-Clean 1:1 **Pixel 8a WebXR Depth Scanner** + **0.10m 2.5D Heightmap Solver (`WALKABLE` + `OOB_HEIGHT`)** + **Blender 5.2 LTS / 4.x MCP** — zero cloud dependencies, zero pip installs, zero fake procedural furniture props.
-
-## How the 2.5D Model Works (2.5 Labels)
-
-1. **`WALKABLE` (`z = 0`)** — Carved automatically on a crisp **`0.10m`** grid from your Pixel 8a's ARCore 6DoF walk trail.
-2. **`OOB_HEIGHT` (`(x, y) -> 90th-percentile z_max`)** — Real 3D depth samples captured live via Pixel 8a **WebXR `depth-sensing` (`cpu-optimized`)** (with automatic hit-test fallback) or dropped in from an offline GTX 1660 point cloud (`/api/pointcloud`).
-   - Walls automatically extrude to `~2.5m`, bookshelves to `~1.8m`, couches to `~0.85m`, desks to `~0.75m`, beds to `~0.60m`, and floor clutter to `~0.25m` — **zero manual tagging**.
-   - A 3×3 edge-preserving median filter kills ARCore depth speckle, then height-grouped greedy rectangle merging collapses flat tops (couches, desks, walls) into minimal clean prisms.
-3. **Optional Post-Pass Stations** — Optionally drag 2–3 simple named bounding boxes on top of your solid 1:1 heightmap in the 2D tab if you want semantic labels later.
+Clean 1:1 **Pixel 8a WebXR Depth Scanner** + **0.10m 2.5D Heightmap & Fog-of-War Solver** + **MAGE Accidental-Ruler MAP Scale Calibration** + **Qwen QLoRA Trajectory Flywheel** + **Parameterized Blender 5.2 LTS / 4.x Digital Twin (`L0`–`L3` / `LOD0`–`LOD2`)** — zero external Python dependencies in core runtime (`stdlib` only, Python 3.10–3.14).
 
 ---
 
-## 2-Minute Windows Quickstart (Blender 5.2 LTS + Pixel 8a)
+## Core Architecture (The Trifecta)
 
-### 1. Pull & Start the Local Server
+1. **Game-Engine Performance (`blender_scripts/digital_twin_lod.py`)**
+   - Parameterized `LOD0` (detailed) → `LOD1` (game-ready) → `LOD2` (ultra-low-poly) + staged capture `L0` (<5s floor + Manhattan walls + origin beacon) → `L1` (knee-height `SOLID | EMPTY | UNKNOWN` Fog-of-War cover) → `L2` (4-archetype compound colliders) → `L3` (bounds-locked visual detail).
+   - Automatic game-ready mesh optimization: unseen floor-contact bottom-face culling, vertex welding, coplanar planar dissolution (`bmesh.ops.dissolve_limit`), strict `target_max_tris` budget enforcement, cubic box UV projection, `UCX_*` collision hulls, and `TWIN_NavMesh_Walkable`.
+   - 100% Blender 5.2 LTS / 4.x safe (no removed 5.0 APIs such as `use_auto_smooth`, `bgl`, or `read_factory_settings`).
+
+2. **Spatial Accuracy & 10–12cm Toy-Soldier Physics (`metric_anchors.py`, `doom_core.py`)**
+   - **MAGE-Style Accidental Rulers & MAP Scale Fusion**: 18 variance-ranked indoor metric priors (`outlet_switch_plate` 11.4×7.0cm `σ=0.003m`, `soda_can` 12.2cm `σ=0.0015m`, `us_letter_paper` 27.94×21.59cm `σ=0.001m`, `interior_doorframe` 2.032×0.813m `σ=0.020m`, `kitchen_counter` 0.914m `σ=0.030m`, `chair_seat`, `desk_top`) fused via Bayesian inverse-variance (`1/σ²`) + Huber outlier clamping (`solve_map_scale`), plus RANSAC/MSAC + Huber-IRLS depth calibration (`calibrate_depth_with_anchors`).
+   - **2-Point Doorframe Persistent Origin (`align_scan_to_doorframe`)**: tap Corner A & Corner B of a standard 0.813m doorframe to lock Manhattan world origin (`+X`) across AR sessions and cross-check scale.
+   - **4 LLM-Friendly Compound Collider Archetypes**:
+     - `wall_plane` — Manhattan-snapped vertical slab for crisp wall-bouncing
+     - `box_solid` — floor-resting solid AABB with bottom-face culling
+     - `slab_with_legs` — tabletop/seat slab + 4 corner legs leaving **open physical space underneath** for 11cm toy soldiers
+     - `under_clearance_cut` — couches/beds/cabinets with an explicit carved `0.14m` crawlspace underneath
+   - **Bounds-Locked Visual Shells (`clamp_visual_mesh_to_collider`)**: hard-clamps on-demand Fire3D/Meshy L3 visual props strictly inside the calibrated collider AABB with floor-contact lock so visual upgrades never drift physics.
+   - **Headroom, Fog-of-War & Moved-Furniture Invalidation**: `analyze_walkable_headroom` computes standing/crouch/under-furniture/`toy_soldier_under_furniture_area_m2`, corridor widths, and tri-state `OCC_UNKNOWN (-1) | OCC_EMPTY (0) | OCC_SOLID (1)` Fog-of-War Next-Best-View prompts; `check_calibration_gate` triggers on `≥0.20m` or `≥15°` 6DoF movement, evaluates ray-consistency error, and detects punch-through moved clusters (`detect_moved_clusters`) for single-cluster hot-replacement (`replace_single_cluster`).
+
+3. **Qwen QLoRA Flywheel & Offline-Teacher Distillation (`open_models/`)**
+   - **Open-Model Registry & Commercial License Guard (`open_models/runners.py`)**: 15 adapters (`map_anything`, `depth_anything_v2`, `unidepth_v2`, `moge`, `mast3r_slam`, `vggt`, `mage_ruler_teacher`, `spatiallm_qwen`, `fire3d_prop_gen`, `qwen_qlora_director`, `qwen2_5_vl`, `florence2_grounding`, `sam2_segmenter`, `sam_segmenter`, `ollama_vlm`) supporting `heuristic_sim`, `http`, `cli`, and `artifact_json` backends. Enforces a hard `PermissionError` refusing non-commercial weights (e.g. `spatiallm_qwen`) whenever `live_serving=True`.
+   - **Prompt Library (`open_models/prompts.py`)**: `metric_anchor_detector`, `open_model_inspector`, `digital_twin_blender_agent`, `qwen_qlora_director`, `twin_critic_judge`, plus 11 `AGENT_TOOL_SCHEMAS`.
+   - **Auto-Logged Flywheel (`open_models/flywheel_logger.py`)**: every atomic MCP/REST refinement is auto-logged via `@log_trajectory` / `execute_with_trajectory_log` to `data/flywheel_trajectories.jsonl` with `(state_summary -> tool_call -> ray_error_after + user_feedback)` and exports directly to `qlora_sft.jsonl` + `qlora_dpo.jsonl`.
+   - **Offline Teacher Distillation CLI (`scripts/run_distill_pipeline.py`)**: runs multi-turn teacher episodes (`MAGE -> MAP scale -> MapAnything -> SpatialLM-Qwen -> ray-consistency -> Fire3D -> LOD self-correction`) and writes validated `sft_trajectories.jsonl`, `dpo_preferences.jsonl`, `dataset_manifest.json`, and QLoRA flywheel sidecars.
+
+4. **Privacy-Safe Async Multiplayer Twin (`export_async_multiplayer_twin`)**
+   - Exports simplified walls, 4-archetype compound colliders, Fog-of-War zones, and 11cm toy-soldier spawn points with **strictly zero camera frames or personal imagery**.
+
+---
+
+## 2-Minute Quickstart (Windows / Linux + Blender 5.2 + Pixel 8a)
+
+### 1. Start the Local Server
 
 ```powershell
 cd DOOM_SCAN
-git pull
 python server.py --live-blender
 ```
 
-### 2. Preview 1:1 Multi-Height 2.5D Geometry Immediately
+### 2. PC Level-Designer & Toy-Soldier Preview (`/preview`)
 
-1. Open `http://localhost:8000/preview` on your PC.
-2. Click **Load 2.5D Sample** to orbit the color-banded 3D heightmap (gold = low clutter `<=0.55m`, orange = mid furniture `0.55–1.35m`, cyan = tall walls `>1.35m`).
-3. In **Blender 5.2** (`N` sidebar → **MCP for Blender** → port **`9876`**), click **Build 2.5D Heightmap in Blender 5.2 (:9876)**.
-   - Blender's default startup `Cube` is hidden automatically, and `DOOM_OOB_Heightmap` vs `DOOM_OOB_Border` are separate objects so you can hide unmeasured borders in 1 click.
+Open `http://localhost:8000/preview`:
+- Click **Load 2.5D Sample** to inspect the color-banded heightmap + staged `L0 Walls` / `L1 Fog-of-War` / `L2 Compound Colliders`.
+- Switch to **2D Top-Down + Carve Station** to use **2-Pt Doorframe Origin**, **Accidental Ruler Quick-Tag**, or click any cluster to **Approve / Rescan Under (NBV) / Detail It (Visual)** or override its archetype.
+- Toggle **Drop 11cm Toy-Soldier NPC** to test wall-bounce physics, under-chair/under-couch traversal, and Fog-of-War blocking, or click **Export Async Multiplayer Twin (No Camera Frames)**.
+- In **Blender 5.2** (`N` sidebar → **MCP for Blender** → port **`9876`**), click **Build 2.5D Heightmap in Blender 5.2 (:9876)** or call `POST /api/digital-twin` with `{"dry_run": false}`.
 
-### 3. Scan Your Room on Pixel 8a (Same Wi-Fi)
+### 3. Pixel 8a WebXR Scanner (`/`)
 
-1. In Pixel 8a Chrome, ensure `chrome://flags/#unsafely-treat-insecure-origin-as-secure` has `http://<YOUR_PC_LAN_IP>:8000` enabled.
+1. Enable `chrome://flags/#unsafely-treat-insecure-origin-as-secure` for `http://<YOUR_PC_LAN_IP>:8000`.
 2. Open `http://<YOUR_PC_LAN_IP>:8000` → tap **START AR**.
-3. Check the top HUD line (`DEPTH: CPU 160x120 • N pts`):
-   - Aim at the floor for 1 second so `floor_y` locks (or tap **SET FLOOR**).
-   - Walk your open space while panning gently over furniture, clutter, and walls — height-colored depth dots stick live in AR as real Z-heights stream to your PC and Blender 5.2!
+3. Tap **2-PT DOORFRAME** to lock persistent origin + 0.813m scale across reloads; move ≥20cm or ≥15° to receive live **Fog-of-War NBV Scout** banners; use the Quick Cluster Teaching Bar (`Approve` / `Rescan Under` / `Detail It` + archetype selector) to feed the Qwen QLoRA flywheel.
 
 ---
 
-## Offline Video / GTX 1660 Point-Cloud Hook
+## Offline Distillation Dataset Generation CLI
 
-If you run an offline depth / SfM pass (e.g. Depth Anything, MASt3R, VGGT) on your GTX 1660, POST the resulting `[[x, y, z], ...]` array straight into the exact same `(X, Y) -> OOB_HEIGHT` grid:
-
-```powershell
-# POST {"points": [[x, y, z], ...], "coord_system": "blender_z_up", "floor_z": 0.0}
-# to http://localhost:8000/api/pointcloud
+```bash
+python scripts/run_distill_pipeline.py \
+  --variants 6 \
+  --target-max-tris 4500 \
+  --lod 1 \
+  --output-dir data/distillation
 ```
 
-Or call the MCP tool `ingest_point_cloud` in `doom_mcp_server.py`.
+Generates `sft_trajectories.jsonl`, `dpo_preferences.jsonl`, `dataset_manifest.json`, and QLoRA sidecars (`qlora_sft.jsonl`, `qlora_dpo.jsonl`) ready for cloud GPU (e.g. RTX 4090) Qwen2.5-7B-Instruct / Qwen2.5-VL QLoRA fine-tuning.
 
 ---
 
-## Using With `mcp-for-blender.exe` or `doom_mcp_server.py`
+## MCP Tools (`doom_mcp_server.py`)
 
-Direct `execute_blender_code` snippet for `mcp-for-blender.exe`:
+Core 2.5D tools (100% backward compatible):
+- `ping_blender`, `get_scan_summary`, `solve_heightmap`, `build_doom_blockout`, `ingest_point_cloud`, `load_sample_apartment`, `clear_doom_blockout`
 
-```python
-import sys
-sys.path.insert(0, r"C:\path\to\DOOM_SCAN")
-from blender_scripts.doom_blockout import build_doom_blockout
+Guided RoomPlan Flywheel, Anchor, Headroom & Digital Twin tools (`*` = auto-logged to `flywheel_trajectories.jsonl`):
+- `identify_metric_anchors` — detect geometric anchors & return `ANCHOR_PRIORS` / `INDOOR_RULER_PRIORS`
+- `register_accidental_ruler` `*` — register MAGE accidental ruler & run Bayesian MAP scale fusion
+- `align_doorframe_origin` `*` — 2-point doorframe persistent Manhattan origin & 0.813m scale check
+- `calibrate_open_model_depth` `*` — RANSAC/Huber-IRLS depth calibration + optional point-cloud ingest
+- `inspect_open_models` — inspect configured open models with arbitration & commercial license guard
+- `analyze_walkable_and_headroom` — standing/crouch/11cm toy-soldier clearances, overhangs, Fog-of-War NBV prompts, corridors
+- `fit_compound_collider` `*` — fit `wall_plane` | `box_solid` | `slab_with_legs` | `under_clearance_cut` + optional single-cluster Blender hot-replace
+- `carve_under` `*` / `snap_wall` `*` — convenience atomic shortcuts logged to the flywheel
+- `evaluate_calibration_gate` `*` — 20cm/15° movement gate, ray-consistency error, Fog-of-War NBV prompts, moved-furniture invalidation, MAP scale status
+- `clamp_visual_shell` `*` — bounds-lock an on-demand L3 visual prop strictly inside its compound collider AABB
+- `build_digital_twin` `*` — pure-Python LOD plan (`dry_run=True`), live Blender `:9876` (`push_digital_twin`), or headless `--background` (`run_headless_digital_twin`)
+- `record_flywheel_feedback` — record `approved` | `edited` | `rejected` human feedback & optional QLoRA SFT/DPO export
+- `export_multiplayer_twin` — privacy-safe simplified 11cm toy-soldier twin JSON (zero camera frames)
+- `get_agent_prompts` — list/render prompt templates & `AGENT_TOOL_SCHEMAS`
+- `generate_distillation_dataset` — run distillation episode or build full SFT + DPO dataset
 
-# 1:1 0.10m heightmap (measured depth + perimeter border)
-build_doom_blockout(cell_size=0.10, unmeasured_oob_mode="perimeter", doom_palette="heightmap")
+---
 
-# 100% pure depth-measured OOB only (no unmeasured border walls)
-build_doom_blockout(cell_size=0.10, unmeasured_oob_mode="none", export_glb_path=r"C:\path\to\DOOM_SCAN\data\room.glb")
-```
+## HTTP REST Endpoints (`server.py`)
 
-Dedicated MCP server (`doom_mcp_server.py`) tools:
-- `ping_blender` — verify Blender 5.2 `:9876` connection
-- `get_scan_summary` — walkable area, depth point count, Z-levels, max/mean measured height
-- `solve_heightmap` — pure-Python 2.5D heightmap dry run
-- `build_doom_blockout` — build/update Blender `DOOM_SCAN` collection (`cell_size`, `height_quantize_m`, `height_percentile`, `unmeasured_oob_mode`, `smooth_heights`, `doom_palette`, `export_glb_path`)
-- `ingest_point_cloud` — feed offline 3D points straight into the heightmap
-- `load_sample_apartment` — load realistic multi-height 2.5D sample apartment
-- `clear_doom_blockout` — remove only `DOOM_SCAN` without disturbing `:9876`
+- Core: `GET /`, `GET /preview`, `GET /api/health`, `GET/POST /api/scan`, `GET /api/preview`, `POST /api/scan/delta`, `POST /api/pointcloud`, `POST /api/load-sample`, `POST /api/push-blender`, `POST /api/client-log`
+- Flywheel & Twin:
+  - `GET/POST /api/headroom` — walkable, headroom, 11cm toy-soldier clearance & Fog-of-War report
+  - `GET /api/prompts` — prompt templates (`?template=<name>`) & `AGENT_TOOL_SCHEMAS`
+  - `GET /api/multiplayer-twin` — privacy-safe simplified 11cm toy-soldier twin JSON
+  - `GET /api/flywheel` — logged flywheel trajectory stats & recent records
+  - `POST /api/doorframe-align` — 2-point doorframe persistent origin lock
+  - `POST /api/accidental-ruler` — MAGE accidental-ruler registration & MAP scale solve
+  - `POST /api/anchors/calibrate` — RANSAC/IRLS anchor calibration & optional point-cloud ingest
+  - `POST /api/models/inspect` — open-model inspection & arbitration (returns `403` if non-commercial weights requested with `live_serving: true`)
+  - `POST /api/calibration-gate` — 20cm/15° keyframe gate, ray error, NBV prompts & moved-cluster invalidation
+  - `POST /api/compound-collider` — fit compound-collider archetype + optional Blender hot-replace
+  - `POST /api/flywheel/feedback` — log human `approved`/`edited`/`rejected` teaching taps
+  - `POST /api/digital-twin` — LOD0–LOD2 digital twin plan (`dry_run: true`) or live `:9876` Blender build
+  - `POST /api/distill` — run distillation episode or dataset build
+
+---
 
 ## Running Tests
 
-```powershell
+```bash
 python -m unittest discover -s tests -v
 ```

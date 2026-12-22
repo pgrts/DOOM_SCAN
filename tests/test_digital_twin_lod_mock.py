@@ -595,8 +595,9 @@ class TestPurePythonDigitalTwinPlan(unittest.TestCase):
         self.assertIn("doorframe_origin", payload)
         self.assertIn("fog_of_war_unknown_zones", payload)
 
-        # Ensure zero raw image/frame keys leak into serialized JSON
-        serialized = json.dumps(payload)
+        # Ensure zero raw image/frame keys leak into serialized JSON (excluding the verified boolean flag itself)
+        sanitized = {k: v for k, v in payload.items() if k != "contains_camera_frames"}
+        serialized = json.dumps(sanitized)
         for forbidden in ("image_base64", "rgb_frame", "camera_frame", "jpeg", "png"):
             self.assertNotIn(forbidden, serialized.lower())
 
