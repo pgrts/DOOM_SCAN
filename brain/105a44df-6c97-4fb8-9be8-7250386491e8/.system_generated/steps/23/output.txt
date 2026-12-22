@@ -1,1 +1,0 @@
-Made 18 replacements in D:\webxr\DOOM_SCAN\web\preview.html starting at line 587 (+9/-9 lines).

@@ -1,1 +1,0 @@
-Made 1 replacement in D:\webxr\Doom_scan\metric_anchors.py starting at line 1456 (+21/-22 lines).

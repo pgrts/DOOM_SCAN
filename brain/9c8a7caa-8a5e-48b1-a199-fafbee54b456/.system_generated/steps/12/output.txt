@@ -1,1 +1,0 @@
-{"status":"titled","title":"Metric anchor distillation \u0026 LOD digital twin"}

@@ -1,0 +1,325 @@
+package com.doomscan.capture
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.opengl.GLES20
+import android.opengl.GLSurfaceView
+import android.os.Bundle
+import android.view.Surface
+import android.widget.Button
+import android.widget.EditText
+import android.widget.TextView
+import android.widget.Toast
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
+import com.google.ar.core.ArCoreApk
+import com.google.ar.core.Config
+import com.google.ar.core.Plane
+import com.google.ar.core.Pose
+import com.google.ar.core.Session
+import com.google.ar.core.TrackingState
+import java.util.Locale
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+import javax.microedition.khronos.egl.EGLConfig
+import javax.microedition.khronos.opengles.GL10
+import kotlin.math.acos
+import kotlin.math.min
+import kotlin.math.sqrt
+
+/**
+ * DOOM_SCAN Native ARCore Capture Activity (Pixel 8a / Android 8+).
+ *
+ * Captures clean multi-view RGB keyframes + exact intrinsics K + 6DoF pose + 16-bit raw depth +
+ * temporal ARCore Anchor pose trajectories every >= 0.20m translation or >= 15 deg rotation.
+ */
+class MainActivity : AppCompatActivity(), GLSurfaceView.Renderer {
+
+    companion object {
+        private const val CAMERA_PERMISSION_CODE = 101
+        private const val PREFS_NAME = "doom_scan_capture"
+        private const val KEY_SERVER_URL = "server_url"
+        private const val MIN_TRANS_M = 0.20f
+        private const val MIN_ROT_DEG = 15.0f
+        private const val MIN_KF_INTERVAL_NS = 450_000_000L // 0.45s throttle
+    }
+
+    private lateinit var glView: GLSurfaceView
+    private lateinit var txtStatus: TextView
+    private lateinit var txtPose: TextView
+    private lateinit var txtHint: TextView
+    private lateinit var editServerUrl: EditText
+    private lateinit var btnRec: Button
+    private lateinit var btnAnchor: Button
+    private lateinit var btnSnap: Button
+    private lateinit var btnExport: Button
+
+    private val bgRenderer = CameraBackgroundRenderer()
+    private val ioExecutor = Executors.newSingleThreadExecutor()
+    private val trackedAnchors = CopyOnWriteArrayList<TrackedAnchorEntry>()
+
+    private var session: Session? = null
+    private var writer: CaptureBundleWriter? = null
+    private var viewportWidth = 1
+    private var viewportHeight = 1
+    private var viewportDirty = false
+
+    private val isRecording = AtomicBoolean(false)
+    private val pendingSnap = AtomicBoolean(false)
+    private val pendingAnchorDrop = AtomicBoolean(false)
+    private val isExporting = AtomicBoolean(false)
+
+    private var lastKfPose: Pose? = null
+    private var lastKfTimeNs: Long = 0L
+    private var lastUiUpdateMs: Long = 0L
+    private var depthSupported = false
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_main)
+
+        glView = findViewById(R.id.glSurfaceView)
+        txtStatus = findViewById(R.id.txtStatus)
+        txtPose = findViewById(R.id.txtPose)
+        txtHint = findViewById(R.id.txtHint)
+        editServerUrl = findViewById(R.id.editServerUrl)
+        btnRec = findViewById(R.id.btnRec)
+        btnAnchor = findViewById(R.id.btnAnchor)
+        btnSnap = findViewById(R.id.btnSnap)
+        btnExport = findViewById(R.id.btnExport)
+
+        val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+        editServerUrl.setText(prefs.getString(KEY_SERVER_URL, "http://192.168.1.100:8000"))
+
+        glView.preserveEGLContextOnPause = true
+        glView.setEGLContextClientVersion(2)
+        glView.setEGLConfigChooser(8, 8, 8, 8, 16, 0)
+        glView.setRenderer(this)
+        glView.renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
+
+        writer = CaptureBundleWriter(this)
+
+        btnRec.setOnClickListener {
+            val next = !isRecording.get()
+            isRecording.set(next)
+            btnRec.text = if (next) "PAUSE" else "REC"
+            txtHint.text = if (next) {
+                "Recording! Walk slowly around room & dip low near chair undersides."
+            } else {
+                "Paused (${writer?.keyframeCount ?: 0} keyframes). Tap EXPORT when done."
+            }
+        }
+
+        btnAnchor.setOnClickListener {
+            pendingAnchorDrop.set(true)
+        }
+
+        btnSnap.setOnClickListener {
+            pendingSnap.set(true)
+        }
+
+        btnExport.setOnClickListener {
+            exportCurrentSession()
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.CAMERA), CAMERA_PERMISSION_CODE)
+            return
+        }
+        try {
+            if (session == null) {
+                if (ArCoreApk.getInstance().requestInstall(this, true) == ArCoreApk.InstallStatus.INSTALL_REQUESTED) {
+                    return
+                }
+                val s = Session(this)
+                depthSupported = s.isDepthModeSupported(Config.DepthMode.AUTOMATIC)
+                val cfg = Config(s).apply {
+                    focusMode = Config.FocusMode.AUTO
+                    planeFindingMode = Config.PlaneFindingMode.HORIZONTAL_AND_VERTICAL
+                    updateMode = Config.UpdateMode.LATEST_CAMERA_IMAGE
+                    depthMode = if (depthSupported) Config.DepthMode.AUTOMATIC else Config.DepthMode.DISABLED
+                }
+                s.configure(cfg)
+                session = s
+            }
+            session?.resume()
+            glView.onResume()
+        } catch (e: Exception) {
+            txtStatus.text = "ARCore error: ${e.message}"
+        }
+    }
+
+    override fun onPause() {
+        super.onPause()
+        glView.onPause()
+        session?.pause()
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        ioExecutor.shutdownNow()
+        session?.close()
+    }
+
+    override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
+        GLES20.glClearColor(0.03f, 0.05f, 0.08f, 1.0f)
+        bgRenderer.createOnGlThread()
+    }
+
+    override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
+        GLES20.glViewport(0, 0, width, height)
+        viewportWidth = width
+        viewportHeight = height
+        viewportDirty = true
+    }
+
+    override fun onDrawFrame(gl: GL10?) {
+        GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT)
+        val s = session ?: return
+        if (viewportDirty) {
+            val rot = display?.rotation ?: Surface.ROTATION_0
+            s.setDisplayGeometry(rot, viewportWidth, viewportHeight)
+            viewportDirty = false
+        }
+        s.setCameraTextureName(bgRenderer.textureId)
+
+        val frame = try {
+            s.update()
+        } catch (_: Exception) {
+            return
+        }
+        bgRenderer.draw(frame)
+
+        val camera = frame.camera
+        val tracking = camera.trackingState == TrackingState.TRACKING
+        val pose = camera.pose
+
+        // Handle user-requested static anchor drop at center crosshair
+        if (tracking && pendingAnchorDrop.compareAndSet(true, false)) {
+            val hits = frame.hitTest(viewportWidth * 0.5f, viewportHeight * 0.5f)
+            val hit = hits.firstOrNull { h ->
+                val tr = h.trackable
+                tr is Plane || h.distance in 0.25f..6.0f
+            }
+            if (hit != null) {
+                val idx = trackedAnchors.size + 1
+                val anchorId = String.format(Locale.US, "anchor_%02d", idx)
+                val label = if (idx <= 2) "doorframe_corner_$idx" else "static_landmark_$idx"
+                trackedAnchors.add(
+                    TrackedAnchorEntry(
+                        anchorId = anchorId,
+                        label = label,
+                        anchor = hit.createAnchor(),
+                        createdKeyframe = writer?.keyframeCount ?: 0
+                    )
+                )
+                pendingSnap.set(true) // Capture a keyframe immediately when dropping an anchor
+                runOnUiThread {
+                    Toast.makeText(this, "Dropped $anchorId ($label)", Toast.LENGTH_SHORT).show()
+                }
+            } else {
+                runOnUiThread {
+                    Toast.makeText(this, "Aim at textured wall/doorframe to drop anchor", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+
+        // Keyframe capture trigger (manual SNAP or >= 0.20m / >= 15 deg motion while recording)
+        val forceSnap = pendingSnap.compareAndSet(true, false)
+        val shouldAutoCapture = tracking && isRecording.get() && shouldCaptureKeyframe(pose, frame.timestamp)
+        if (tracking && (forceSnap || shouldAutoCapture)) {
+            val captured = writer?.captureKeyframe(frame, trackedAnchors, manualSnap = forceSnap) == true
+            if (captured) {
+                lastKfPose = pose
+                lastKfTimeNs = frame.timestamp
+            }
+        }
+
+        val nowMs = System.currentTimeMillis()
+        if (nowMs - lastUiUpdateMs >= 200L) {
+            lastUiUpdateMs = nowMs
+            val kfs = writer?.keyframeCount ?: 0
+            val anch = trackedAnchors.size
+            val stateStr = if (isRecording.get()) "REC" else "READY"
+            val depthTxt = if (depthSupported) "RAW DEPTH ON" else "POSE+RGB ONLY"
+            runOnUiThread {
+                txtStatus.text = "$stateStr • ${camera.trackingState.name} • $kfs KFs • $anch ANCHORS"
+                txtPose.text = String.format(
+                    Locale.US,
+                    "6DoF: (%.2f, %.2f, %.2f)m | %s",
+                    pose.tx(), pose.ty(), pose.tz(), depthTxt
+                )
+            }
+        }
+    }
+
+    private fun shouldCaptureKeyframe(pose: Pose, timestampNs: Long): Boolean {
+        val prev = lastKfPose ?: return true
+        if (timestampNs - lastKfTimeNs < MIN_KF_INTERVAL_NS) return false
+        val dx = pose.tx() - prev.tx()
+        val dy = pose.ty() - prev.ty()
+        val dz = pose.tz() - prev.tz()
+        val dist = sqrt(dx * dx + dy * dy + dz * dz)
+        if (dist >= MIN_TRANS_M) return true
+
+        val dot = min(
+            1.0f,
+            kotlin.math.abs(
+                pose.qx() * prev.qx() + pose.qy() * prev.qy() + pose.qz() * prev.qz() + pose.qw() * prev.qw()
+            )
+        )
+        val angleDeg = Math.toDegrees((2.0 * acos(dot.toDouble()))).toFloat()
+        return angleDeg >= MIN_ROT_DEG
+    }
+
+    private fun exportCurrentSession() {
+        val w = writer ?: return
+        if (w.keyframeCount == 0) {
+            Toast.makeText(this, "Capture at least 1 keyframe first (REC or SNAP).", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (!isExporting.compareAndSet(false, true)) return
+        isRecording.set(false)
+        btnRec.text = "REC"
+        val url = editServerUrl.text.toString().trim()
+        getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit().putString(KEY_SERVER_URL, url).apply()
+        txtHint.text = "Zipping ${w.keyframeCount} keyframes & uploading..."
+
+        val planesSnapshot = session?.getAllTrackables(Plane::class.java) ?: emptyList()
+        val anchorsSnapshot = trackedAnchors.toList()
+
+        ioExecutor.execute {
+            try {
+                val zipFile = w.finalizeZip(anchorsSnapshot, planesSnapshot)
+                val (uploaded, msg) = w.uploadZip(zipFile, url)
+                val sizeMb = zipFile.length() / (1024.0 * 1024.0)
+                runOnUiThread {
+                    txtHint.text = String.format(
+                        Locale.US,
+                        "Saved %s (%.1f MB) • %s",
+                        zipFile.name, sizeMb, msg
+                    )
+                    Toast.makeText(
+                        this,
+                        if (uploaded) "Bundle uploaded to PC!" else "Bundle saved: ${zipFile.name}",
+                        Toast.LENGTH_LONG
+                    ).show()
+                    // Start a fresh session writer for the next scan
+                    writer = CaptureBundleWriter(this)
+                    lastKfPose = null
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    txtHint.text = "Export failed: ${e.message}"
+                }
+            } finally {
+                isExporting.set(false)
+            }
+        }
+    }
+}

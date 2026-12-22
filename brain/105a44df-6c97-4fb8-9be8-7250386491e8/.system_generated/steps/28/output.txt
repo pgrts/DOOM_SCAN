@@ -1,7 +1,0 @@
-Command exited with code 1.
-
-Command output:
-  File "<string>", line 1
-    from pathlib import Path; import re; t = Path('web/index.html').read_text(encoding='utf-8'); m = re.findall(r'<script type=" module\>(.*?)</script>',
-                                                                                                               ^
-SyntaxError: '(' was never closed

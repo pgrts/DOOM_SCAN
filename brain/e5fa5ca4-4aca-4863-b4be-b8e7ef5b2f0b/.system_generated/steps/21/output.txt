@@ -1,4 +1,0 @@
-Command exited with code 0.
-
-Command output:
-self_corrections: 1 rmse: 0.01658 msgs: ['Stage 1: I will inspect the open depth/3D/VLM/segmentation models to d', "Stage 2: Detected issues ['scale_drift_detected', 'affine_shift_detect", 'Stage 3: Calibration locked (scale=0.7112, shift=0.1308, rmse=0.0166m)', 'Stage 4: Walkable/headroom verification passed (quality=0.90, ray_erro', 'Stage 5 Self-Correction #1: Previous build had lod_optimized_tris=1109', 'QA Summary for sample_apartment_25d (ep_tight):\n- Metric Calibration: ']
