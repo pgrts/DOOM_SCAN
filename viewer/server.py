@@ -24,9 +24,9 @@ import time
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
-from blender_mcp.bridge import BlenderBridgeError, push_scene
-from blender_mcp.mcp_server import DoomMcpV2Server
-from blender_mcp.twin_builder import compile_archetype_parts, export_multiplayer_twin
+from twin_mcp.bridge import BlenderBridgeError, push_scene
+from twin_mcp.mcp_server import DoomMcpV2Server
+from twin_mcp.twin_builder import compile_archetype_parts, export_multiplayer_twin
 from reconstruct.bundle import create_synthetic_chair_bundle, load_capture_bundle, read_ply_xyz
 from reconstruct.pipeline import run_reconstruction
 
@@ -133,6 +133,7 @@ class ReceiverState:
                         "z_min": 0.0,
                         "z_max": 2.40,
                         "yaw_rad": 0.0,
+                        "confidence": 0.95,
                     }
                 ],
                 "clusters": [
@@ -149,6 +150,7 @@ class ReceiverState:
                         "seat_height_m": 0.42,
                         "leg_radius_m": 0.025,
                         "yaw_rad": 0.0,
+                        "confidence": 0.92,
                     }
                 ],
                 "anchors": res["teacher_brief"]["anchors"]["top_anchors"],
@@ -156,6 +158,48 @@ class ReceiverState:
             }
             self.mcp.save_spec(spec)
         return {"ok": True, "session_id": sid, "teacher_brief": res["teacher_brief"], "scene_spec": spec}
+
+    def get_live_confident_twin(self, min_confidence: float = 0.80) -> dict[str, Any]:
+        """Return ONLY high-confidence sculpted Blender MCP boxes + gold anchors for the phone AR overlay."""
+        spec = self.mcp.load_spec()
+        boxes: list[dict[str, Any]] = []
+        for w in spec.get("walls") or []:
+            conf = float(w.get("confidence", 0.90))
+            if conf < min_confidence:
+                continue
+            cw = compile_archetype_parts({**w, "archetype": "wall_plane"})
+            for p in cw["parts"]:
+                boxes.append({**p, "kind": "wall", "cluster_id": cw["cluster_id"], "confidence": conf})
+        for cl in spec.get("clusters") or []:
+            conf = float(cl.get("confidence", 0.90))
+            if conf < min_confidence:
+                continue
+            cc = compile_archetype_parts(cl)
+            for p in cc["parts"]:
+                boxes.append(
+                    {
+                        **p,
+                        "kind": "passable" if cc["gremlin_passable"] else "solid",
+                        "cluster_id": cc["cluster_id"],
+                        "confidence": conf,
+                    }
+                )
+        gold_anchors = [
+            {
+                "anchor_id": a.get("anchor_id"),
+                "label": a.get("label"),
+                "xyz": a.get("xyz_blender") or a.get("xyz") or [0.0, 0.0, 0.0],
+            }
+            for a in (spec.get("anchors") or [])
+            if a.get("tier") == "gold"
+        ]
+        return {
+            "ok": True,
+            "session_id": spec.get("session_id", "active"),
+            "min_confidence": min_confidence,
+            "boxes": boxes,
+            "gold_anchors": gold_anchors,
+        }
 
     def get_session_payload(self, session_id: str, max_points: int = 12000) -> dict[str, Any]:
         sid = _safe_id(session_id)
@@ -180,6 +224,7 @@ class ReceiverState:
                 {
                     "kf_id": kf.kf_id,
                     "rgb_url": f"/api/session/{sid}/frame/{kf.kf_id}.jpg",
+                    "aux_rgb_url": f"/api/session/{sid}/aux/{kf.kf_id}.jpg" if kf.aux_rgb_file else None,
                     "depth_mode": kf.depth_mode,
                     "intrinsics": kf.intrinsics,
                     "camera_xyz_blender": [round(cx, 3), round(cy, 3), round(cz, 3)],
@@ -191,6 +236,7 @@ class ReceiverState:
         spec = self.mcp.load_spec()
         compiled_walls = [compile_archetype_parts({**w, "archetype": "wall_plane"}) for w in (spec.get("walls") or [])]
         compiled_clusters = [compile_archetype_parts(c) for c in (spec.get("clusters") or [])]
+        phone_trace = [[round(p[0], 3), round(p[1], 3), round(p[2], 3)] for p in bundle.walkable_points_blender()]
 
         return {
             "ok": True,
@@ -200,6 +246,7 @@ class ReceiverState:
             "points": sampled_pts,
             "total_points": len(ply_pts),
             "keyframes": kfs_meta,
+            "phone_trace": phone_trace,
             "scene_spec": spec,
             "compiled_walls": compiled_walls,
             "compiled_clusters": compiled_clusters,
@@ -263,6 +310,28 @@ def make_handler(state: ReceiverState) -> type[BaseHTTPRequestHandler]:
 
             if path == "/api/multiplayer-twin":
                 self._send_json(200, export_multiplayer_twin(state.mcp.load_spec()))
+                return
+
+            if path == "/api/twin/live":
+                qs = parse_qs(parsed.query)
+                min_conf = float((qs.get("min_confidence") or ["0.80"])[0])
+                self._send_json(200, state.get_live_confident_twin(min_confidence=min_conf))
+                return
+
+            # GET /api/session/<sid>/aux/<kf_id>.jpg
+            m_aux = re.match(r"^/api/session/([^/]+)/aux/([^/]+)\.jpg$", path)
+            if m_aux:
+                sid, kf_id = _safe_id(m_aux.group(1)), _safe_id(m_aux.group(2))
+                zp = state.session_zip_path(sid)
+                if not zp.exists():
+                    self._send_json(404, {"ok": False, "error": "Session not found"})
+                    return
+                bundle = load_capture_bundle(zp)
+                raw = bundle.read_member_bytes(f"frames_aux/{kf_id}_aux.jpg")
+                if not raw:
+                    self._send_json(404, {"ok": False, "error": "Aux camera frame not found"})
+                    return
+                self._send_bytes(200, raw, "image/jpeg")
                 return
 
             # GET /api/session/<sid>/frame/<kf_id>.jpg

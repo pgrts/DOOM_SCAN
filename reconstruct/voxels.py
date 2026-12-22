@@ -136,11 +136,18 @@ def build_voxel_occupancy(
     *,
     voxel_size_m: float = 0.04,
     extra_solid_points: Sequence[tuple[float, float, float]] | None = None,
+    phone_free_positions: Sequence[tuple[float, float, float]] | None = None,
+    phone_clear_radius_m: float = 0.12,
     max_z_m: float = 2.60,
     min_z_m: float = -0.05,
     min_solid_hits: int = 1,
 ) -> VoxelOccupancyGrid:
-    """Carve a sparse 3D occupancy grid from camera rays `(cam_origin, hit_point)` in Blender Z-up."""
+    """Carve a sparse 3D occupancy grid from camera rays `(cam_origin, hit_point)` in Blender Z-up.
+
+    `phone_free_positions` carves a tight 3D sphere of guaranteed EMPTY space strictly around the
+    physical 3D `(x, y, z)` path the phone moved through — never projecting down to the floor so
+    peering over a desk/couch never erases furniture underneath your hand.
+    """
     s = max(0.015, float(voxel_size_m))
     grid = VoxelOccupancyGrid(voxel_size_m=s)
 
@@ -176,8 +183,30 @@ def build_voxel_occupancy(
                 k = grid.world_to_key(px, py, pz)
                 grid.hit_counts[k] = grid.hit_counts.get(k, 0) + 1
 
+    # Physical rule: wherever the phone 3D sensor physically went is guaranteed 3D EMPTY space
+    phone_empty_keys: set[tuple[int, int, int]] = set()
+    if phone_free_positions:
+        rad = max(s, float(phone_clear_radius_m))
+        r_cells = int(math.ceil(rad / s))
+        rad_sq = rad * rad
+        for px, py, pz in phone_free_positions:
+            if pz < 0.0 or pz > max_z_m:
+                continue
+            cx, cy, cz = grid.world_to_key(px, py, pz)
+            for ox_i in range(-r_cells, r_cells + 1):
+                for oy_i in range(-r_cells, r_cells + 1):
+                    for oz_i in range(-r_cells, r_cells + 1):
+                        if (ox_i * s) ** 2 + (oy_i * s) ** 2 + (oz_i * s) ** 2 <= rad_sq:
+                            k = (cx + ox_i, cy + oy_i, cz + oz_i)
+                            if k[2] >= 0:
+                                phone_empty_keys.add(k)
+                                grid.empty_counts[k] = grid.empty_counts.get(k, 0) + 5
+
     all_keys = set(grid.hit_counts.keys()) | set(grid.empty_counts.keys())
     for k in all_keys:
+        if k in phone_empty_keys:
+            grid.voxels[k] = OCC_EMPTY
+            continue
         h_cnt = grid.hit_counts.get(k, 0)
         e_cnt = grid.empty_counts.get(k, 0)
         # Solid wins if it has >= min_solid_hits and wasn't overwhelmingly punched through by free-space rays

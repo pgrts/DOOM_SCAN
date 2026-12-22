@@ -37,21 +37,40 @@ class CaptureBundleWriter(private val context: Context) {
     val sessionId: String = "scan_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
     val sessionDir: File = File(context.cacheDir, "bundles/$sessionId")
     private val framesDir = File(sessionDir, "frames")
+    private val framesAuxDir = File(sessionDir, "frames_aux")
     private val depthDir = File(sessionDir, "depth")
     private val posesFile = File(sessionDir, "poses.jsonl")
+    private val walkFile = File(sessionDir, "walkable_trace.jsonl")
 
     var keyframeCount: Int = 0
         private set
 
+    var phoneTraceCount: Int = 0
+        private set
+
     init {
         framesDir.mkdirs()
+        framesAuxDir.mkdirs()
         depthDir.mkdirs()
+    }
+
+    /** Log a 3D phone position `(tx, ty, tz)` — wherever the phone physically goes is guaranteed 3D EMPTY space. */
+    fun logPhoneFreeSpacePoint(pose: Pose, timestampNs: Long) {
+        val line = JSONObject()
+            .put("timestamp_ns", timestampNs)
+            .put("tx", pose.tx().toDouble())
+            .put("ty", pose.ty().toDouble())
+            .put("tz", pose.tz().toDouble())
+            .toString()
+        walkFile.appendText(line + "\n")
+        phoneTraceCount += 1
     }
 
     fun captureKeyframe(
         frame: Frame,
         trackedAnchors: List<TrackedAnchorEntry>,
-        manualSnap: Boolean = false
+        manualSnap: Boolean = false,
+        auxJpegBytes: ByteArray? = null
     ): Boolean {
         val camera = frame.camera
         val camImage: Image = try {
@@ -72,6 +91,12 @@ class CaptureBundleWriter(private val context: Context) {
             camImage.close()
         }
         File(sessionDir, rgbRel).writeBytes(jpegBytes)
+
+        var auxRel: String? = null
+        if (auxJpegBytes != null && auxJpegBytes.isNotEmpty()) {
+            auxRel = "frames_aux/${kfId}_aux.jpg"
+            File(sessionDir, auxRel).writeBytes(auxJpegBytes)
+        }
 
         // Acquire 16-bit Raw Depth + 8-bit Confidence (fallback to smoothed 16-bit depth if needed)
         var depthRel: String? = null
@@ -153,6 +178,7 @@ class CaptureBundleWriter(private val context: Context) {
             .put("manual_snap", manualSnap)
             .put("tracking_state", camera.trackingState.name)
             .put("rgb_file", rgbRel)
+            .put("aux_rgb_file", auxRel ?: JSONObject.NULL)
             .put("depth_file", depthRel ?: JSONObject.NULL)
             .put("conf_file", confRel ?: JSONObject.NULL)
             .put("depth_width", depthW)

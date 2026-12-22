@@ -4,27 +4,38 @@
     android:layout_height="match_parent"
     android:background="#060A0F">
 
+    <!-- Primary Rear ARCore Camera + High-Confidence Blender MCP 3D Wireframe Overlay -->
     <android.opengl.GLSurfaceView
         android:id="@+id/glSurfaceView"
         android:layout_width="match_parent"
         android:layout_height="match_parent" />
 
-    <!-- Center Aim Crosshair for Dropping Static Anchors -->
+    <!-- Secondary Concurrent Front Camera PiP Preview (shown when 2-CAM is active) -->
+    <TextureView
+        android:id="@+id/auxCameraView"
+        android:layout_width="116dp"
+        android:layout_height="154dp"
+        android:layout_gravity="top|end"
+        android:layout_marginTop="112dp"
+        android:layout_marginEnd="10dp"
+        android:visibility="gone" />
+
+    <!-- Center Aim Crosshair -->
     <View
         android:id="@+id/crosshair"
-        android:layout_width="22dp"
-        android:layout_height="22dp"
+        android:layout_width="20dp"
+        android:layout_height="20dp"
         android:layout_gravity="center"
         android:background="@drawable/crosshair_ring" />
 
-    <!-- Top Status HUD -->
+    <!-- Barebones Top Telemetry Bar -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_gravity="top"
-        android:background="#BB080D14"
+        android:background="#AA080D14"
         android:orientation="vertical"
-        android:padding="12dp">
+        android:padding="10dp">
 
         <TextView
             android:id="@+id/txtStatus"
@@ -33,23 +44,23 @@
             android:fontFamily="monospace"
             android:text="ARCore initializing..."
             android:textColor="#5CE1FF"
-            android:textSize="13sp"
+            android:textSize="12sp"
             android:textStyle="bold" />
 
         <TextView
             android:id="@+id/txtPose"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="3dp"
+            android:layout_marginTop="2dp"
             android:fontFamily="monospace"
-            android:text="6DoF: waiting | Depth: checking..."
+            android:text="6DoF: waiting | Twin: 0 confident objs"
             android:textColor="#A8C0D0"
-            android:textSize="11sp" />
+            android:textSize="10sp" />
 
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
+            android:layout_marginTop="5dp"
             android:gravity="center_vertical"
             android:orientation="horizontal">
 
@@ -57,9 +68,9 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:fontFamily="monospace"
-                android:text="PC URL: "
+                android:text="PC: "
                 android:textColor="#8AA3B5"
-                android:textSize="11sp" />
+                android:textSize="10sp" />
 
             <EditText
                 android:id="@+id/editServerUrl"
@@ -70,22 +81,22 @@
                 android:fontFamily="monospace"
                 android:hint="http://192.168.1.100:8000"
                 android:inputType="textUri"
-                android:padding="6dp"
+                android:padding="5dp"
                 android:singleLine="true"
                 android:textColor="#E8F1F6"
                 android:textColorHint="#5C7488"
-                android:textSize="11sp" />
+                android:textSize="10sp" />
         </LinearLayout>
     </LinearLayout>
 
-    <!-- Bottom Minimal 4-Button Capture Bar -->
+    <!-- Barebones Bottom Controls -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_gravity="bottom"
-        android:background="#CC080D14"
+        android:background="#BB080D14"
         android:orientation="vertical"
-        android:padding="10dp">
+        android:padding="8dp">
 
         <LinearLayout
             android:layout_width="match_parent"
@@ -95,52 +106,70 @@
             <Button
                 android:id="@+id/btnRec"
                 android:layout_width="0dp"
-                android:layout_height="44dp"
-                android:layout_marginEnd="6dp"
+                android:layout_height="42dp"
+                android:layout_marginEnd="4dp"
                 android:layout_weight="1"
                 android:backgroundTint="#1E8E5A"
                 android:fontFamily="monospace"
+                android:padding="0dp"
                 android:text="REC"
                 android:textColor="#FFFFFF"
-                android:textSize="12sp"
+                android:textSize="11sp"
                 android:textStyle="bold" />
 
             <Button
                 android:id="@+id/btnAnchor"
                 android:layout_width="0dp"
-                android:layout_height="44dp"
-                android:layout_marginEnd="6dp"
+                android:layout_height="42dp"
+                android:layout_marginEnd="4dp"
                 android:layout_weight="1"
                 android:backgroundTint="#2563EB"
                 android:fontFamily="monospace"
+                android:padding="0dp"
                 android:text="ANCHOR"
                 android:textColor="#FFFFFF"
-                android:textSize="12sp"
+                android:textSize="11sp"
                 android:textStyle="bold" />
 
             <Button
                 android:id="@+id/btnSnap"
                 android:layout_width="0dp"
-                android:layout_height="44dp"
-                android:layout_marginEnd="6dp"
+                android:layout_height="42dp"
+                android:layout_marginEnd="4dp"
                 android:layout_weight="1"
                 android:backgroundTint="#B45309"
                 android:fontFamily="monospace"
+                android:padding="0dp"
                 android:text="SNAP"
                 android:textColor="#FFFFFF"
-                android:textSize="12sp"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+
+            <Button
+                android:id="@+id/btnDualCam"
+                android:layout_width="0dp"
+                android:layout_height="42dp"
+                android:layout_marginEnd="4dp"
+                android:layout_weight="1"
+                android:backgroundTint="#334155"
+                android:fontFamily="monospace"
+                android:padding="0dp"
+                android:text="2-CAM"
+                android:textColor="#FFFFFF"
+                android:textSize="11sp"
                 android:textStyle="bold" />
 
             <Button
                 android:id="@+id/btnExport"
                 android:layout_width="0dp"
-                android:layout_height="44dp"
+                android:layout_height="42dp"
                 android:layout_weight="1"
                 android:backgroundTint="#6D28D9"
                 android:fontFamily="monospace"
+                android:padding="0dp"
                 android:text="EXPORT"
                 android:textColor="#FFFFFF"
-                android:textSize="12sp"
+                android:textSize="11sp"
                 android:textStyle="bold" />
         </LinearLayout>
 
@@ -148,10 +177,10 @@
             android:id="@+id/txtHint"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="5dp"
+            android:layout_marginTop="4dp"
             android:fontFamily="monospace"
             android:gravity="center"
-            android:text="Drop 2-3 ANCHORs on doorframes/walls, press REC, walk 15-20s, then EXPORT."
+            android:text="Barebones capture: 6DoF + 3D phone free-space + optional 2-CAM + live confident Blender twin."
             android:textColor="#9BB4C4"
             android:textSize="10sp" />
     </LinearLayout>

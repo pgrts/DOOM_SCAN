@@ -25,9 +25,9 @@ import unittest
 from unittest.mock import patch
 from urllib.request import Request, urlopen
 
-from blender_mcp.bridge import ping_blender, push_scene, replace_cluster
-from blender_mcp.mcp_server import DoomMcpV2Server
-from blender_mcp.twin_builder import compile_archetype_parts, export_multiplayer_twin
+from twin_mcp.bridge import ping_blender, push_scene, replace_cluster
+from twin_mcp.mcp_server import DoomMcpV2Server
+from twin_mcp.twin_builder import compile_archetype_parts, export_multiplayer_twin
 from reconstruct.anchors import generate_anchors, relocalize_session_4dof, solve_map_scale
 from reconstruct.bundle import create_synthetic_chair_bundle, load_capture_bundle, unproject_bundle_depth_points
 from reconstruct.pipeline import run_reconstruction
@@ -326,10 +326,38 @@ class TestReconstructAndAnchorsV2(unittest.TestCase):
         self.assertAlmostEqual(sol["dy"], ty, places=3)
         self.assertAlmostEqual(sol["dz"], tz, places=3)
 
+    def test_phone_3d_free_space_carving_preserves_furniture_below(self) -> None:
+        # Tabletop surface at z=0.75m, phone peers directly over it at z=1.10m.
+        # Strict 3D phone free-space carving must mark z=1.10m EMPTY without
+        # erasing the SOLID tabletop underneath at z=0.75m.
+        cam = (0.0, 0.2, 1.3)
+        table_pts = [
+            (x, y, 0.75)
+            for x in (-0.08, -0.04, 0.0, 0.04, 0.08)
+            for y in (0.92, 0.96, 1.00, 1.04, 1.08)
+        ]
+        # Also drop a noisy ghost hit right at the phone's 3D pose (0, 1.0, 1.10) to prove phone carving clears it!
+        rays = [(cam, p) for p in (table_pts * 2)] + [(cam, (0.0, 1.0, 1.10))] * 2
+        grid = build_voxel_occupancy(
+            rays,
+            voxel_size_m=0.04,
+            min_solid_hits=2,
+            phone_free_positions=[(0.0, 1.0, 1.10)],
+            phone_clear_radius_m=0.12,
+        )
+        key_phone = grid.world_to_key(0.0, 1.0, 1.10)
+        key_table = grid.world_to_key(0.0, 1.0, 0.75)
+        self.assertEqual(grid.voxels.get(key_phone), OCC_EMPTY)
+        self.assertEqual(grid.voxels.get(key_table), OCC_SOLID)
+
 
 class TestBlenderMcpAndViewerV2(unittest.TestCase):
     def test_mcp_workflow_blender_push_hot_replace_and_privacy_export(self) -> None:
         mock_bl = _MockBlenderServer(append_nul=True)
+        # Simulate Blender 5.2's single-file `blender_mcp.py` addon already loaded in sys.modules
+        fake_addon = types.ModuleType("blender_mcp")
+        prev_mod = sys.modules.get("blender_mcp")
+        sys.modules["blender_mcp"] = fake_addon
         with tempfile.TemporaryDirectory() as tmp:
             bundle_p = create_synthetic_chair_bundle(Path(tmp) / "chair.zip", num_keyframes=6)
             mcp = DoomMcpV2Server(workspace_dir=Path(tmp) / "ws", blender_port=mock_bl.port)
@@ -353,6 +381,7 @@ class TestBlenderMcpAndViewerV2(unittest.TestCase):
                         "size_y": 0.56,
                         "z_max": 0.92,
                         "seat_height_m": 0.42,
+                        "confidence": 0.93,
                     },
                 )
                 self.assertTrue(cl["gremlin_passable"])
@@ -386,6 +415,10 @@ class TestBlenderMcpAndViewerV2(unittest.TestCase):
                 traj_lines = mcp.trajectory_path.read_text(encoding="utf-8").splitlines()
                 self.assertGreaterEqual(len(traj_lines), 3)
             finally:
+                if prev_mod is None:
+                    sys.modules.pop("blender_mcp", None)
+                else:
+                    sys.modules["blender_mcp"] = prev_mod
                 mock_bl.close()
 
     def test_viewer_http_bundle_upload_side_by_side_and_blender_push(self) -> None:
@@ -429,6 +462,33 @@ class TestBlenderMcpAndViewerV2(unittest.TestCase):
                     demo = json.loads(r.read().decode("utf-8"))
                 self.assertTrue(demo["ok"])
 
+                # Inject one low-confidence noisy iceblock into active spec and verify /api/twin/live filters it out
+                spec_data = state.mcp.load_spec()
+                spec_data["clusters"].append(
+                    {
+                        "cluster_id": "noisy_blob_01",
+                        "label": "noise",
+                        "archetype": "box_solid",
+                        "x": 1.0,
+                        "y": 1.0,
+                        "size_x": 0.4,
+                        "size_y": 0.4,
+                        "z_min": 0.0,
+                        "z_max": 0.5,
+                        "confidence": 0.42,
+                    }
+                )
+                state.mcp.save_spec(spec_data)
+
+                with urlopen(f"{base}/api/twin/live?min_confidence=0.80", timeout=5) as r:
+                    live = json.loads(r.read().decode("utf-8"))
+                self.assertTrue(live["ok"])
+                live_ids = {b["cluster_id"] for b in live["boxes"]}
+                self.assertIn("chair_01", live_ids)
+                self.assertIn("wall_back", live_ids)
+                self.assertNotIn("noisy_blob_01", live_ids)
+                self.assertGreaterEqual(len(live["gold_anchors"]), 2)
+
                 with urlopen(Request(f"{base}/api/blender/push", data=b"{}", method="POST"), timeout=15) as r:
                     pushed = json.loads(r.read().decode("utf-8"))
                 self.assertTrue(pushed["ok"])
@@ -441,7 +501,7 @@ class TestBlenderMcpAndViewerV2(unittest.TestCase):
     def test_mcp_stdio_entrypoint(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             proc = subprocess.Popen(
-                [sys.executable, "-m", "blender_mcp.mcp_server", "--workspace", tmp],
+                [sys.executable, "-m", "twin_mcp.mcp_server", "--workspace", tmp],
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,

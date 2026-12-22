@@ -70,6 +70,7 @@ class CaptureKeyframe:
     camera_pose: dict[str, Any]
     active_anchors: list[dict[str, Any]] = field(default_factory=list)
     manual_snap: bool = False
+    aux_rgb_file: str | None = None
 
     def camera_position_arcore(self) -> tuple[float, float, float]:
         p = self.camera_pose
@@ -119,6 +120,7 @@ class CaptureBundle:
     keyframes: list[CaptureKeyframe]
     anchors_raw: dict[str, Any]
     floor_y_arcore: float = 0.0
+    walkable_trace: list[dict[str, Any]] = field(default_factory=list)
 
     def read_member_bytes(self, rel_path: str | None) -> bytes | None:
         if not rel_path:
@@ -132,14 +134,34 @@ class CaptureBundle:
             except KeyError:
                 return None
 
+    def walkable_points_blender(self) -> list[tuple[float, float, float]]:
+        pts: list[tuple[float, float, float]] = []
+        if self.walkable_trace:
+            for row in self.walkable_trace:
+                pts.append(
+                    arcore_pose_to_blender_xyz(
+                        float(row.get("tx", 0.0)),
+                        float(row.get("ty", self.floor_y_arcore)),
+                        float(row.get("tz", 0.0)),
+                        floor_y=self.floor_y_arcore,
+                    )
+                )
+        else:
+            for kf in self.keyframes:
+                pts.append(kf.camera_position_blender(self.floor_y_arcore))
+        return pts
+
     def summary(self) -> dict[str, Any]:
         depth_kfs = sum(1 for k in self.keyframes if k.depth_file)
+        aux_kfs = sum(1 for k in self.keyframes if getattr(k, "aux_rgb_file", None))
         return {
             "session_id": self.session_id,
             "schema_version": self.manifest.get("schema_version", "doom_capture_v2"),
             "device_model": self.manifest.get("device_model", "unknown"),
             "keyframe_count": len(self.keyframes),
             "depth_keyframe_count": depth_kfs,
+            "aux_camera_keyframe_count": aux_kfs,
+            "walkable_trace_points": len(self.walkable_trace),
             "raw_anchor_count": len(self.anchors_raw.get("anchors") or []),
             "plane_count": len(self.anchors_raw.get("planes") or []),
             "floor_y_arcore": round(self.floor_y_arcore, 4),
@@ -167,6 +189,7 @@ def load_capture_bundle(path: str | Path) -> CaptureBundle:
     anchors_txt = _read_text("anchors_raw.json")
     anchors_raw = json.loads(anchors_txt) if anchors_txt else {"anchors": [], "planes": [], "floor_y_arcore": 0.0}
     poses_txt = _read_text("poses.jsonl") or ""
+    walk_txt = _read_text("walkable_trace.jsonl") or ""
 
     keyframes: list[CaptureKeyframe] = []
     for line in poses_txt.splitlines():
@@ -174,24 +197,30 @@ def load_capture_bundle(path: str | Path) -> CaptureBundle:
         if not line:
             continue
         row = json.loads(line)
-        keyframes.append(
-            CaptureKeyframe(
-                kf_id=str(row.get("kf_id", f"kf_{len(keyframes) + 1:04d}")),
-                index=int(row.get("index", len(keyframes) + 1)),
-                timestamp_ns=int(row.get("timestamp_ns", 0)),
-                tracking_state=str(row.get("tracking_state", "TRACKING")),
-                rgb_file=str(row.get("rgb_file", "")),
-                depth_file=row.get("depth_file"),
-                conf_file=row.get("conf_file"),
-                depth_width=int(row.get("depth_width", 0)),
-                depth_height=int(row.get("depth_height", 0)),
-                depth_mode=str(row.get("depth_mode", "none")),
-                intrinsics=dict(row.get("intrinsics") or {}),
-                camera_pose=dict(row.get("camera_pose") or {}),
-                active_anchors=list(row.get("active_anchors") or []),
-                manual_snap=bool(row.get("manual_snap", False)),
-            )
+        kf = CaptureKeyframe(
+            kf_id=str(row.get("kf_id", f"kf_{len(keyframes) + 1:04d}")),
+            index=int(row.get("index", len(keyframes) + 1)),
+            timestamp_ns=int(row.get("timestamp_ns", 0)),
+            tracking_state=str(row.get("tracking_state", "TRACKING")),
+            rgb_file=str(row.get("rgb_file", "")),
+            depth_file=row.get("depth_file"),
+            conf_file=row.get("conf_file"),
+            depth_width=int(row.get("depth_width", 0)),
+            depth_height=int(row.get("depth_height", 0)),
+            depth_mode=str(row.get("depth_mode", "none")),
+            intrinsics=dict(row.get("intrinsics") or {}),
+            camera_pose=dict(row.get("camera_pose") or {}),
+            active_anchors=list(row.get("active_anchors") or []),
+            manual_snap=bool(row.get("manual_snap", False)),
         )
+        kf.aux_rgb_file = row.get("aux_rgb_file")
+        keyframes.append(kf)
+
+    walkable_trace: list[dict[str, Any]] = []
+    for line in walk_txt.splitlines():
+        line = line.strip()
+        if line:
+            walkable_trace.append(json.loads(line))
 
     floor_y = float(
         manifest.get("floor_y_arcore", anchors_raw.get("floor_y_arcore", 0.0))
@@ -204,6 +233,7 @@ def load_capture_bundle(path: str | Path) -> CaptureBundle:
         keyframes=keyframes,
         anchors_raw=anchors_raw,
         floor_y_arcore=floor_y,
+        walkable_trace=walkable_trace,
     )
 
 
