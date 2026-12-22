@@ -48,9 +48,17 @@ from doom_mcp_server import (
     DoomMcpServer,
     _compute_scale_status_from_scan,
 )
+import base64
 from open_models.flywheel_logger import (
     DEFAULT_FLYWHEEL_PATH,
     load_trajectory_records,
+)
+from qwen_mcp_agent import (
+    DEFAULT_MODEL as QWEN_DEFAULT_MODEL,
+    DEFAULT_OLLAMA_URL,
+    TemporalPoseFilter,
+    check_local_setup,
+    run_mcp_agent_pass,
 )
 
 REPO_ROOT = Path(__file__).resolve().parent
@@ -154,6 +162,11 @@ class ScanServerState:
         self.last_blender_push = 0.0
         self.sync_counter = 0
         self._blender_push_lock = threading.Lock()
+        self.pose_filter = TemporalPoseFilter()
+        self.latest_debug_frame: dict[str, Any] | None = None
+        self.debug_frame_seq = 0
+        self.last_agent_pass: dict[str, Any] | None = None
+        self.pass_counter = 0
 
         self.scan_path.parent.mkdir(parents=True, exist_ok=True)
         self.mcp = DoomMcpServer(
@@ -162,6 +175,47 @@ class ScanServerState:
             default_scan_path=self.scan_path,
             flywheel_path=self.flywheel_path,
         )
+
+    def update_debug_frame(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """Smooth incoming Pixel 8a 6DoF pose via Kalman filter & store latest side-by-side frame."""
+        pose = payload.get("pose") or {}
+        if payload.get("reset_filter"):
+            self.pose_filter.reset()
+
+        keyframe_path: str | None = None
+        img_data_url = payload.get("image_data_url")
+        if payload.get("save_keyframe") and isinstance(img_data_url, str) and "," in img_data_url:
+            try:
+                header, b64_part = img_data_url.split(",", 1)
+                ext = "png" if "png" in header.lower() else "jpg"
+                kf_dir = self.scan_path.parent / "keyframes"
+                kf_dir.mkdir(parents=True, exist_ok=True)
+                kf_file = kf_dir / f"kf_{int(time.time() * 1000)}.{ext}"
+                kf_file.write_bytes(base64.b64decode(b64_part))
+                keyframe_path = str(kf_file)
+            except Exception:
+                keyframe_path = None
+
+        with self.lock:
+            smoothed = self.pose_filter.update(pose)
+            self.debug_frame_seq += 1
+            frame: dict[str, Any] = {
+                "seq": self.debug_frame_seq,
+                "timestamp_ms": int(time.time() * 1000),
+                "pose": pose,
+                "smoothed_pose": smoothed,
+                "floor_y": float(payload.get("floor_y", 0.0)),
+                "center_depth_m": payload.get("center_depth_m"),
+                "depth_grid": payload.get("depth_grid"),
+                "doorframe_locked": bool(payload.get("doorframe_locked", False)),
+                "scale_factor": float(payload.get("scale_factor", 1.0)),
+                "scale_confidence": float(payload.get("scale_confidence", 0.0)),
+                "depth_mode": str(payload.get("depth_mode", "unknown")),
+                "image_data_url": img_data_url if isinstance(img_data_url, str) else None,
+                "keyframe_path": keyframe_path,
+            }
+            self.latest_debug_frame = frame
+            return frame
 
     def _empty_scan(self) -> dict[str, Any]:
         return {
@@ -329,6 +383,15 @@ def make_handler(state: ScanServerState) -> type[BaseHTTPRequestHandler]:
                 if raw_scan.get("doorframe_origin"):
                     preview_dict["doorframe_origin"] = raw_scan["doorframe_origin"]
                 preview_dict["scale_status"] = _compute_scale_status_from_scan(raw_scan)
+                with state.lock:
+                    dbg_pose = (
+                        state.latest_debug_frame.get("smoothed_pose")
+                        if state.latest_debug_frame
+                        else None
+                    )
+                    last_pass = state.last_agent_pass
+                if dbg_pose:
+                    preview_dict["latest_phone_pose"] = dbg_pose
                 # Send lightweight raw_scan summary (omit huge raw depth_points list in preview poll)
                 light_raw = {k: v for k, v in raw_scan.items() if k != "depth_points"}
                 light_raw["depth_points_count"] = len(raw_scan.get("depth_points", []) or [])
@@ -339,6 +402,7 @@ def make_handler(state: ScanServerState) -> type[BaseHTTPRequestHandler]:
                         "scan_path": str(state.scan_path),
                         "raw_scan": light_raw,
                         "preview": preview_dict,
+                        "last_agent_pass": last_pass,
                     },
                 )
                 return
@@ -407,6 +471,33 @@ def make_handler(state: ScanServerState) -> type[BaseHTTPRequestHandler]:
                         "recent_records": records[-10:],
                     },
                 )
+                return
+
+            if path == "/api/debug/frame":
+                with state.lock:
+                    frame = dict(state.latest_debug_frame) if state.latest_debug_frame else None
+                self._send_json(
+                    200,
+                    {
+                        "ok": True,
+                        "has_frame": frame is not None,
+                        "frame": frame,
+                    },
+                )
+                return
+
+            if path == "/api/agent/status":
+                qs = parse_qs(parsed.query)
+                ollama_url = str(_first_query_val(qs, "ollama_url", DEFAULT_OLLAMA_URL))
+                status = check_local_setup(
+                    ollama_url=ollama_url,
+                    blender_host=state.blender_host,
+                    blender_port=state.blender_port,
+                    timeout=1.5,
+                )
+                status["pass_counter"] = state.pass_counter
+                status["last_pass"] = state.last_agent_pass
+                self._send_json(200, status)
                 return
 
             self._send_json(404, {"error": f"Not found: {path}"})
@@ -634,6 +725,59 @@ def make_handler(state: ScanServerState) -> type[BaseHTTPRequestHandler]:
                 try:
                     body = self._read_json_body()
                     res = state.mcp.call_tool("record_flywheel_feedback", body)
+                    self._send_json(200, res)
+                except Exception as exc:
+                    self._send_json(400, {"ok": False, "error": str(exc)})
+                return
+
+            if path == "/api/debug/frame":
+                try:
+                    body = self._read_json_body()
+                    frame = state.update_debug_frame(body)
+                    self._send_json(
+                        200,
+                        {
+                            "ok": True,
+                            "seq": frame["seq"],
+                            "smoothed_pose": frame["smoothed_pose"],
+                            "drift_spike": frame["smoothed_pose"]["drift_spike"],
+                            "keyframe_path": frame["keyframe_path"],
+                        },
+                    )
+                except Exception as exc:
+                    self._send_json(400, {"ok": False, "error": str(exc)})
+                return
+
+            if path == "/api/agent/run-pass":
+                try:
+                    body = self._read_json_body()
+                    state.ensure_scan_exists()
+                    with state.lock:
+                        state.pass_counter += 1
+                        p_idx = int(body.get("pass_index") or state.pass_counter)
+                        dbg_frame = dict(state.latest_debug_frame) if state.latest_debug_frame else None
+                    res = run_mcp_agent_pass(
+                        state.mcp,
+                        backend=str(body.get("backend", "ollama")),
+                        model=str(body.get("model", QWEN_DEFAULT_MODEL)),
+                        base_url=body.get("base_url"),
+                        api_key=body.get("api_key"),
+                        scan_path=state.scan_path,
+                        pass_index=p_idx,
+                        push_to_blender=bool(body.get("push_to_blender", False)),
+                        lod_level=int(body.get("lod_level", 1)),
+                        target_max_tris=int(body.get("target_max_tris", 4500)),
+                        actor=str(body.get("actor", "qwen_mcp")),
+                        debug_frame=dbg_frame,
+                        timeout=float(body.get("timeout", 60.0)),
+                    )
+                    with state.lock:
+                        state.last_agent_pass = res
+                    print(
+                        f"[AGENT PASS #{p_idx}] backend={res['backend']} model={res['model']} "
+                        f"room={res['deduction']['room_type']} steps={res['steps_succeeded']}/{len(res['executed_steps'])} "
+                        f"tris={res['twin_summary'].get('final_tris')} ({res['elapsed_ms']}ms)"
+                    )
                     self._send_json(200, res)
                 except Exception as exc:
                     self._send_json(400, {"ok": False, "error": str(exc)})

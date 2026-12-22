@@ -48,13 +48,40 @@ Open `http://localhost:8000/preview`:
 - Click **Load 2.5D Sample** to inspect the color-banded heightmap + staged `L0 Walls` / `L1 Fog-of-War` / `L2 Compound Colliders`.
 - Switch to **2D Top-Down + Carve Station** to use **2-Pt Doorframe Origin**, **Accidental Ruler Quick-Tag**, or click any cluster to **Approve / Rescan Under (NBV) / Detail It (Visual)** or override its archetype.
 - Toggle **Drop 11cm Toy-Soldier NPC** to test wall-bounce physics, under-chair/under-couch traversal, and Fog-of-War blocking, or click **Export Async Multiplayer Twin (No Camera Frames)**.
-- In **Blender 5.2** (`N` sidebar → **MCP for Blender** → port **`9876`**), click **Build 2.5D Heightmap in Blender 5.2 (:9876)** or call `POST /api/digital-twin` with `{"dry_run": false}`.
+- Switch to **Side-by-Side AR Debug** to compare the live Pixel 8a CPU Depth Heatmap + Kalman-smoothed 6DoF pose (left pane) against the 3D Digital Twin + live camera frustum cone (right pane, with **Lock 3D Camera to Phone POV**).
+- In **Blender 5.2** (`N` sidebar → **MCP for Blender** → port **`9876`**), click **Build 2.5D Heightmap in Blender 5.2 (:9876)** or click **Run Pass 1 (Qwen → MCP)** with **Push Pass Live to Blender (:9876)** checked.
 
 ### 3. Pixel 8a WebXR Scanner (`/`)
 
 1. Enable `chrome://flags/#unsafely-treat-insecure-origin-as-secure` for `http://<YOUR_PC_LAN_IP>:8000`.
 2. Open `http://<YOUR_PC_LAN_IP>:8000` → tap **START AR**.
-3. Tap **2-PT DOORFRAME** to lock persistent origin + 0.813m scale across reloads; move ≥20cm or ≥15° to receive live **Fog-of-War NBV Scout** banners; use the Quick Cluster Teaching Bar (`Approve` / `Rescan Under` / `Detail It` + archetype selector) to feed the Qwen QLoRA flywheel.
+3. Tap **2-PT DOORFRAME** to lock persistent origin + 0.813m scale across reloads; tap **SIDE-BY-SIDE** to open the live heading-up Twin + Depth Heatmap split overlay right in AR (plus a **PASS 1 QWEN** trigger); move ≥20cm or ≥15° to receive live **Fog-of-War NBV Scout** banners; use the Quick Cluster Teaching Bar (`Approve` / `Rescan Under` / `Detail It` + archetype selector) to feed the Qwen QLoRA flywheel.
+
+### 4. Local Qwen (0.5B / 3B) → Blender MCP on GTX 1660 (6GB VRAM)
+
+Install [Ollama](https://ollama.com) on your Windows PC, then pull Qwen models that fit comfortably in 6GB VRAM:
+
+```powershell
+# ~400MB VRAM — instant Pass-1 JSON tool-calling test
+ollama pull qwen2.5:0.5b
+
+# ~2.2GB VRAM — noticeably sharper apartment layout & clearance deduction on GTX 1660
+ollama pull qwen2.5:3b
+
+# Optional (~2.6GB VRAM) — multimodal vision+depth keyframe reasoning
+ollama pull qwen2.5vl:3b
+```
+
+Verify local Ollama + Blender `:9876` and run a live Pass-1 sculpt (automatically logged to `data/flywheel_trajectories.jsonl`):
+
+```powershell
+python qwen_mcp_agent.py --check-local
+python qwen_mcp_agent.py --model qwen2.5:0.5b --push-blender
+# Or run 2 sequential passes with Qwen 3B:
+python qwen_mcp_agent.py --model qwen2.5:3b --passes 2 --push-blender
+```
+
+You can also click **Run Pass 1 (Qwen → MCP)** directly inside `http://localhost:8000/preview` or tap **PASS 1 QWEN** inside the phone's **SIDE-BY-SIDE** panel.
 
 ---
 
@@ -113,6 +140,9 @@ Guided RoomPlan Flywheel, Anchor, Headroom & Digital Twin tools (`*` = auto-logg
   - `POST /api/flywheel/feedback` — log human `approved`/`edited`/`rejected` teaching taps
   - `POST /api/digital-twin` — LOD0–LOD2 digital twin plan (`dry_run: true`) or live `:9876` Blender build
   - `POST /api/distill` — run distillation episode or dataset build
+  - `GET/POST /api/debug/frame` — live Pixel 8a CPU depth heatmap, optional keyframe save & Kalman-smoothed 6DoF pose + drift spike detection
+  - `GET /api/agent/status` — check local Ollama Qwen models & Blender `:9876` reachability
+  - `POST /api/agent/run-pass` — run local Qwen (0.5B / 3B / VLM / heuristic fallback) Pass-1 room deduction → atomic MCP sculpting tools → Blender + flywheel JSONL
 
 ---
 

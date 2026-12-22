@@ -675,10 +675,11 @@ def _resolve_cluster_context(
     # 3. Detected furniture clusters from headroom analysis
     try:
         headroom = analyze_walkable_headroom(normalize_scan(raw_scan))
-        for cl in headroom.furniture_clusters:
+        for cl in headroom.furniture_clearances:
             if str(cl.get("cluster_id") or cl.get("id")) == cluster_id:
+                b = cl.get("bounds") if isinstance(cl.get("bounds"), dict) else cl
                 return (
-                    _bounds_from_aabb_dict(cl),
+                    _bounds_from_aabb_dict(b),
                     str(cl.get("label") or cl.get("semantic_class") or cluster_id),
                     float(cl.get("unknown_under_ratio", 0.5)),
                 )

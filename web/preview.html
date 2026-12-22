@@ -90,6 +90,42 @@
       height: 100%;
     }
     #view2d { display: none; cursor: crosshair; }
+    #ar-debug-pane {
+      display: none;
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      left: 0;
+      width: 46%;
+      background: #070b10;
+      border-right: 1px solid var(--border);
+      padding: 10px;
+      flex-direction: column;
+      gap: 8px;
+      z-index: 4;
+      overflow-y: auto;
+    }
+    .viewport-wrap.sbs-split #ar-debug-pane { display: flex; }
+    .viewport-wrap.sbs-split #view3d {
+      left: 46%;
+      width: 54%;
+    }
+    #ar-depth-canvas {
+      width: 100%;
+      height: 220px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: #04070a;
+      display: block;
+    }
+    #ar-rgb-img {
+      display: none;
+      width: 100%;
+      max-height: 180px;
+      object-fit: contain;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+    }
 
     .legend {
       position: absolute;
@@ -253,6 +289,7 @@
         <div class="row">
           <button class="btn tab-active" id="tab-3d" type="button">3D Heightmap</button>
           <button class="btn" id="tab-2d" type="button">2D Top-Down + Carve Station</button>
+          <button class="btn" id="tab-sbs" type="button">Side-by-Side AR Debug</button>
         </div>
         <div class="row">
           <button class="btn lod-on" id="lod-l0" type="button">L0 Walls</button>
@@ -294,7 +331,17 @@
         <button class="btn btn-green" id="btn-tag-ruler" type="button">Tag Ruler</button>
       </div>
 
-      <div class="viewport-wrap">
+      <div class="viewport-wrap" id="viewport-wrap">
+        <div id="ar-debug-pane">
+          <div class="row" style="justify-content:space-between;">
+            <strong style="font-size:11px; color:var(--high); letter-spacing:0.06em;">PIXEL 8a LIVE AR DEPTH &amp; KALMAN POSE</strong>
+            <button class="btn" id="btn-lock-pov" type="button">Lock 3D Camera to Phone POV: OFF</button>
+          </div>
+          <canvas id="ar-depth-canvas" width="320" height="220"></canvas>
+          <img id="ar-rgb-img" alt="Latest phone AR keyframe" />
+          <div id="ar-debug-meta" class="log-box" style="max-height:170px;">Waiting for Pixel 8a WebXR telemetry (/api/debug/frame)...
+Start AR on your phone to compare live depth heatmap + Kalman-smoothed 6DoF frustum side-by-side with the 3D twin.</div>
+        </div>
         <div id="view3d"></div>
         <canvas id="view2d"></canvas>
 
@@ -382,6 +429,28 @@
           Export Async Multiplayer Twin (No Camera Frames)
         </button>
         <div id="twin-export-log" class="log-box">Privacy-safe twin JSON: simplified colliders + Fog-of-War only (zero camera frames).</div>
+      </div>
+
+      <!-- Local Qwen (GTX 1660 / Ollama) -> Blender MCP Pass Runner -->
+      <div class="box">
+        <h2>Local Qwen &rarr; Blender MCP Pass Runner</h2>
+        <label class="ctrl">
+          <span class="top"><span>Local Model (Ollama / Fallback)</span><strong id="ollama-badge">not checked</strong></span>
+          <select id="sel-qwen-model">
+            <option value="qwen2.5:0.5b" selected>qwen2.5:0.5b (Ollama • ~400MB GTX 1660)</option>
+            <option value="qwen2.5:3b">qwen2.5:3b (Ollama • ~2.2GB GTX 1660)</option>
+            <option value="qwen2.5vl:3b">qwen2.5vl:3b (Ollama VLM • ~2.6GB)</option>
+            <option value="heuristic_local">heuristic_local (Zero-GPU deterministic)</option>
+          </select>
+        </label>
+        <div class="row" style="font-size:11px; margin: 4px 0 7px;">
+          <label style="cursor:pointer;"><input id="chk-qwen-push" type="checkbox" /> Push Pass Live to Blender (:9876)</label>
+        </div>
+        <div class="row" style="margin-bottom:6px;">
+          <button class="btn" id="btn-check-ollama" type="button">Check Local Qwen</button>
+          <button class="btn btn-green" id="btn-run-pass1" type="button" style="flex:1;">Run Pass 1 (Qwen &rarr; MCP)</button>
+        </div>
+        <div id="agent-pass-log" class="log-box" style="max-height:130px;">Ready: runs Pass 1 room deduction, executes atomic MCP tools, updates 3D twin &amp; logs to flywheel_trajectories.jsonl.</div>
       </div>
 
       <div class="box">
@@ -553,15 +622,22 @@
     // Tabs
     const tab3d = document.getElementById('tab-3d');
     const tab2d = document.getElementById('tab-2d');
+    const tabSbs = document.getElementById('tab-sbs');
+    const viewportWrapEl = document.getElementById('viewport-wrap');
     function setView(v) {
       activeView = v;
+      const is3dOrSbs = v === '3d' || v === 'sbs';
       tab3d.classList.toggle('tab-active', v === '3d');
       tab2d.classList.toggle('tab-active', v === '2d');
-      view3dEl.style.display = v === '3d' ? 'block' : 'none';
+      tabSbs.classList.toggle('tab-active', v === 'sbs');
+      viewportWrapEl.classList.toggle('sbs-split', v === 'sbs');
+      view3dEl.style.display = is3dOrSbs ? 'block' : 'none';
       canvas2d.style.display = v === '2d' ? 'block' : 'none';
       document.getElementById('subbar-2d').style.display = v === '2d' ? 'flex' : 'none';
-      if (v === '3d') {
-        hoverZEl.textContent = 'Drag to orbit • Scroll to zoom';
+      if (is3dOrSbs) {
+        hoverZEl.textContent = v === 'sbs'
+          ? 'Side-by-Side AR Debug • Phone Depth + Live 3D Frustum'
+          : 'Drag to orbit • Scroll to zoom';
         resizeThree();
         rebuildThree(true);
       } else {
@@ -571,6 +647,7 @@
     }
     tab3d.addEventListener('click', () => setView('3d'));
     tab2d.addEventListener('click', () => setView('2d'));
+    tabSbs.addEventListener('click', () => setView('sbs'));
 
     document.querySelectorAll('[data-tool2d]').forEach((b) => {
       b.addEventListener('click', () => {
@@ -1698,10 +1775,218 @@
         document.getElementById('st-blocks').textContent = `${st.oob_blocks} (${st.compression_ratio}x)`;
 
         syncClusterInspector();
-        if (activeView === '3d') rebuildThree(false);
+        if (activeView === '3d' || activeView === 'sbs') rebuildThree(false);
         else draw2d();
       } catch (e) {}
     }
+
+    // --------------------- LIVE SIDE-BY-SIDE AR DEBUG (PHONE FRUSTUM + DEPTH HEATMAP) ---------------------
+    const phoneFrustumGroup = new THREE.Group();
+    phoneFrustumGroup.visible = false;
+    {
+      const eyeMesh = new THREE.Mesh(
+        new THREE.SphereGeometry(0.06, 12, 12),
+        new THREE.MeshBasicMaterial({ color: 0xff4b6e })
+      );
+      phoneFrustumGroup.add(eyeMesh);
+      // Forward is -Z in Three.js camera space
+      const fW = 0.34, fH = 0.24, fD = 0.72;
+      const pts = [
+        new THREE.Vector3(0, 0, 0), new THREE.Vector3(-fW,  fH, -fD),
+        new THREE.Vector3(0, 0, 0), new THREE.Vector3( fW,  fH, -fD),
+        new THREE.Vector3(0, 0, 0), new THREE.Vector3( fW, -fH, -fD),
+        new THREE.Vector3(0, 0, 0), new THREE.Vector3(-fW, -fH, -fD),
+        new THREE.Vector3(-fW,  fH, -fD), new THREE.Vector3( fW,  fH, -fD),
+        new THREE.Vector3( fW,  fH, -fD), new THREE.Vector3( fW, -fH, -fD),
+        new THREE.Vector3( fW, -fH, -fD), new THREE.Vector3(-fW, -fH, -fD),
+        new THREE.Vector3(-fW, -fH, -fD), new THREE.Vector3(-fW,  fH, -fD)
+      ];
+      const fGeo = new THREE.BufferGeometry().setFromPoints(pts);
+      const fLine = new THREE.LineSegments(fGeo, new THREE.LineBasicMaterial({ color: 0x5ce1ff }));
+      phoneFrustumGroup.add(fLine);
+    }
+    scene3.add(phoneFrustumGroup);
+
+    const arDepthCanvas = document.getElementById('ar-depth-canvas');
+    const arDepthCtx = arDepthCanvas.getContext('2d');
+    const arRgbImg = document.getElementById('ar-rgb-img');
+    const arDebugMetaEl = document.getElementById('ar-debug-meta');
+    const btnLockPov = document.getElementById('btn-lock-pov');
+    let lockToPhonePov = false;
+
+    btnLockPov.addEventListener('click', () => {
+      lockToPhonePov = !lockToPhonePov;
+      btnLockPov.classList.toggle('active', lockToPhonePov);
+      btnLockPov.textContent = lockToPhonePov
+        ? 'Lock 3D Camera to Phone POV: ON'
+        : 'Lock 3D Camera to Phone POV: OFF';
+    });
+
+    function depthRgb(d) {
+      if (!d || d <= 0) return [10, 16, 22];
+      const t = Math.max(0, Math.min(1, (d - 0.35) / 3.65));
+      if (t < 0.35) {
+        const k = t / 0.35;
+        return [255, Math.round(90 + 135 * k), 60];
+      }
+      if (t < 0.70) {
+        const k = (t - 0.35) / 0.35;
+        return [Math.round(255 * (1 - k)), 225, Math.round(60 + 180 * k)];
+      }
+      const k = (t - 0.70) / 0.30;
+      return [20, Math.round(225 * (1 - 0.55 * k)), 240];
+    }
+
+    function updatePhoneFrustumAndHeatmap(frame) {
+      if (!frame) return;
+      const sp = frame.smoothed_pose || frame.pose;
+      if (sp) {
+        // Blender (x, y, z_up) -> Three.js (x, z_up, -y)
+        const tx = Number(sp.x || 0);
+        const ty = Math.max(0.15, Number(sp.z || 1.25));
+        const tz = -Number(sp.y || 0);
+        const yawRad = THREE.MathUtils.degToRad(Number(sp.yaw_deg || 0));
+        const pitchRad = THREE.MathUtils.degToRad(Number(sp.pitch_deg || 0));
+        phoneFrustumGroup.visible = true;
+        phoneFrustumGroup.position.set(tx, ty, tz);
+        phoneFrustumGroup.rotation.order = 'YXZ';
+        phoneFrustumGroup.rotation.set(pitchRad, yawRad, 0);
+
+        if (lockToPhonePov) {
+          cam3.position.set(tx, ty, tz);
+          const fwd = new THREE.Vector3(0, 0, -1.6).applyEuler(new THREE.Euler(pitchRad, yawRad, 0, 'YXZ'));
+          controls3.target.set(tx + fwd.x, Math.max(0.05, ty + fwd.y), tz + fwd.z);
+          controls3.update();
+        }
+      }
+
+      const dw = arDepthCanvas.width;
+      const dh = arDepthCanvas.height;
+      arDepthCtx.fillStyle = '#04070a';
+      arDepthCtx.fillRect(0, 0, dw, dh);
+      const grid = frame.depth_grid;
+      if (grid && Array.isArray(grid.values) && grid.values.length > 0) {
+        const cols = grid.w || 20;
+        const rows = grid.h || 15;
+        const cw = dw / cols;
+        const ch = dh / rows;
+        for (let r = 0; r < rows; r++) {
+          for (let c = 0; c < cols; c++) {
+            const d = grid.values[r * cols + c];
+            const [cr, cg, cb] = depthRgb(d);
+            arDepthCtx.fillStyle = `rgb(${cr},${cg},${cb})`;
+            arDepthCtx.fillRect(c * cw, r * ch, cw + 0.6, ch + 0.6);
+          }
+        }
+        arDepthCtx.strokeStyle = 'rgba(255,255,255,0.85)';
+        arDepthCtx.lineWidth = 1.5;
+        arDepthCtx.beginPath();
+        arDepthCtx.moveTo(dw * 0.5 - 10, dh * 0.5);
+        arDepthCtx.lineTo(dw * 0.5 + 10, dh * 0.5);
+        arDepthCtx.moveTo(dw * 0.5, dh * 0.5 - 10);
+        arDepthCtx.lineTo(dw * 0.5, dh * 0.5 + 10);
+        arDepthCtx.stroke();
+      } else {
+        arDepthCtx.fillStyle = '#8ea6b8';
+        arDepthCtx.font = '12px monospace';
+        arDepthCtx.fillText('Waiting for live CPU depth grid...', 16, dh * 0.52);
+      }
+
+      if (frame.image_data_url) {
+        arRgbImg.src = frame.image_data_url;
+        arRgbImg.style.display = 'block';
+      } else {
+        arRgbImg.style.display = 'none';
+      }
+
+      const sp2 = frame.smoothed_pose || {};
+      const ctr = frame.center_depth_m != null ? `${Number(frame.center_depth_m).toFixed(2)}m` : '--';
+      arDebugMetaEl.textContent =
+        `Frame #${frame.seq} • Depth: ${frame.depth_mode || 'unknown'} • Center: ${ctr}\n` +
+        `Kalman XYZ: (${Number(sp2.x || 0).toFixed(2)}, ${Number(sp2.y || 0).toFixed(2)}, ${Number(sp2.z || 0).toFixed(2)}) m\n` +
+        `Yaw: ${Number(sp2.yaw_deg || 0).toFixed(1)}° | Pitch: ${Number(sp2.pitch_deg || 0).toFixed(1)}° | Innovation: ${Number(sp2.innovation_m || 0).toFixed(3)}m\n` +
+        `Origin Locked: ${frame.doorframe_locked ? 'YES' : 'NO'} | Scale: ${Number(frame.scale_factor || 1).toFixed(3)}x | Drift Spike: ${sp2.drift_spike ? 'YES!' : 'no'}`;
+    }
+
+    async function pollDebugFrame() {
+      try {
+        const res = await fetch('/api/debug/frame');
+        if (!res.ok) return;
+        const data = await res.json();
+        if (data.has_frame && data.frame) {
+          updatePhoneFrustumAndHeatmap(data.frame);
+        }
+      } catch {}
+    }
+
+    // --------------------- LOCAL QWEN -> BLENDER MCP PASS 1 RUNNER ---------------------
+    const selQwenModel = document.getElementById('sel-qwen-model');
+    const chkQwenPush = document.getElementById('chk-qwen-push');
+    const ollamaBadge = document.getElementById('ollama-badge');
+    const agentPassLog = document.getElementById('agent-pass-log');
+
+    document.getElementById('btn-check-ollama').addEventListener('click', async () => {
+      ollamaBadge.textContent = 'checking...';
+      try {
+        const res = await fetch('/api/agent/status');
+        const data = await res.json();
+        const ol = data.ollama || {};
+        const bl = data.blender || {};
+        ollamaBadge.textContent = ol.reachable
+          ? `Ollama OK (${(ol.qwen_models || []).length} Qwen)`
+          : 'Ollama offline (fallback ready)';
+        agentPassLog.textContent =
+          `Ollama: ${ol.reachable ? 'ONLINE (' + (ol.models || []).join(', ') + ')' : 'OFFLINE — install Ollama & run: ollama pull qwen2.5:0.5b'}\n` +
+          `Blender :9876: ${bl.reachable ? 'ONLINE (' + (bl.info?.blender_version || 'ok') + ')' : 'OFFLINE'}\n` +
+          `Passes completed: ${data.pass_counter || 0}`;
+      } catch (err) {
+        ollamaBadge.textContent = 'error';
+        agentPassLog.textContent = `Status check failed: ${err.message}`;
+      }
+    });
+
+    document.getElementById('btn-run-pass1').addEventListener('click', async () => {
+      const selected = selQwenModel.value;
+      const backend = selected === 'heuristic_local' ? 'heuristic_local' : 'ollama';
+      const pushBlender = Boolean(chkQwenPush.checked);
+      agentPassLog.textContent = `Running Pass 1 via ${backend} (${selected})...`;
+      try {
+        const res = await fetch('/api/agent/run-pass', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            backend,
+            model: selected,
+            push_to_blender: pushBlender,
+            lod_level: 1,
+            target_max_tris: 4500
+          })
+        });
+        const data = await res.json();
+        if (!data.ok) {
+          agentPassLog.textContent = `Pass failed: ${data.error || 'unknown error'}`;
+          return;
+        }
+        const d = data.deduction || {};
+        const stepsTxt = (data.executed_steps || [])
+          .map((s) => `  - ${s.tool}(${s.args?.cluster_id || ''}${s.args?.archetype ? ', ' + s.args.archetype : ''}) -> ${s.ok ? 'OK' : 'ERR'}`)
+          .join('\n');
+        const cuesTxt = (d.next_pass_cues || []).length
+          ? `\nNext Pass:\n  • ${(d.next_pass_cues || []).join('\n  • ')}`
+          : '';
+        const warnTxt = (data.warnings || []).length ? `\nNote: ${data.warnings.join(' | ')}` : '';
+        agentPassLog.textContent =
+          `[PASS #${data.pass_index}] ${data.backend} (${data.model}) in ${data.elapsed_ms}ms\n` +
+          `Room: ${d.room_type} (${Math.round((d.room_confidence || 0) * 100)}%) — ${d.reasoning || ''}\n` +
+          `MCP Tools (${data.steps_succeeded}/${(data.executed_steps || []).length}):\n${stepsTxt}\n` +
+          `Twin: ${data.twin_summary?.final_tris ?? '?'} tris (${data.twin_summary?.tri_reduction_pct ?? '?'}% cut)` +
+          cuesTxt + warnTxt;
+        lastHash = '';
+        await fetchPreview();
+      } catch (err) {
+        agentPassLog.textContent = `Pass error: ${err.message}`;
+      }
+    });
 
     document.getElementById('btn-sample').addEventListener('click', async () => {
       await fetch('/api/load-sample', { method: 'POST' });
@@ -1751,7 +2036,9 @@
     window.addEventListener('resize', () => { resizeThree(); resize2d(); });
     resizeThree();
     fetchPreview();
+    pollDebugFrame();
     setInterval(fetchPreview, 2000);
+    setInterval(pollDebugFrame, 900);
   </script>
 </body>
 </html>
