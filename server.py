@@ -294,6 +294,17 @@ def make_handler(state: ScanServerState) -> type[BaseHTTPRequestHandler]:
             parsed = urlparse(self.path)
             path = parsed.path
 
+            if path == "/api/client-log":
+                try:
+                    body = self._read_json_body()
+                    lvl = str(body.get("level", "INFO")).upper()
+                    msg = str(body.get("msg", ""))
+                    print(f"[PHONE {lvl}] {msg}", flush=True)
+                except Exception:
+                    pass
+                self._send_json(200, {"ok": True})
+                return
+
             if path == "/api/scan/delta":
                 try:
                     delta = self._read_json_body()

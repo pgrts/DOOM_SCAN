@@ -7,7 +7,7 @@
   <style>
     :root {
       --bg: #080c10;
-      --panel: rgba(9, 15, 22, 0.82);
+      --panel: rgba(9, 15, 22, 0.84);
       --border: rgba(92, 225, 255, 0.30);
       --walk: #2dff88;
       --ice: #5ce1ff;
@@ -33,13 +33,12 @@
       z-index: 1;
     }
 
-    /* Pre-AR landing view */
     #landing {
       position: fixed;
       inset: 0;
       z-index: 5;
       overflow-y: auto;
-      padding: 20px 16px 110px;
+      padding: 18px 14px 40px;
       background:
         radial-gradient(circle at 18% 12%, rgba(92, 225, 255, 0.14), transparent 45%),
         radial-gradient(circle at 82% 80%, rgba(45, 255, 136, 0.10), transparent 50%),
@@ -47,20 +46,20 @@
     }
     .card {
       max-width: 520px;
-      margin: 0 auto 14px;
+      margin: 0 auto 12px;
       background: rgba(15, 22, 31, 0.94);
       border: 1px solid var(--border);
       border-radius: 12px;
-      padding: 16px;
+      padding: 15px;
     }
     h1 {
       margin: 0 0 6px;
-      font-size: 19px;
+      font-size: 18px;
       letter-spacing: 0.06em;
       color: var(--ice);
     }
     .sub {
-      margin: 0 0 12px;
+      margin: 0 0 10px;
       font-size: 12px;
       color: var(--muted);
       line-height: 1.5;
@@ -86,7 +85,7 @@
       padding: 12px;
       margin-bottom: 12px;
       font-size: 12px;
-      line-height: 1.55;
+      line-height: 1.5;
     }
     .warn-box code {
       display: block;
@@ -98,9 +97,23 @@
       word-break: break-all;
     }
 
+    #err-log {
+      display: none;
+      background: rgba(255, 93, 115, 0.14);
+      border: 1px solid rgba(255, 93, 115, 0.55);
+      color: #ffd5dc;
+      border-radius: 8px;
+      padding: 10px;
+      font-size: 11px;
+      white-space: pre-wrap;
+      margin-bottom: 10px;
+      max-height: 130px;
+      overflow-y: auto;
+    }
+
     .row {
       display: flex;
-      gap: 10px;
+      gap: 8px;
       flex-wrap: wrap;
       align-items: center;
       margin: 8px 0;
@@ -120,11 +133,11 @@
       border: 1px solid var(--border);
       background: rgba(92, 225, 255, 0.12);
       color: var(--text);
-      border-radius: 8px;
-      padding: 10px 14px;
+      border-radius: 10px;
+      padding: 12px 14px;
       font: inherit;
       font-size: 13px;
-      font-weight: 700;
+      font-weight: 800;
       cursor: pointer;
       text-decoration: none;
       display: inline-flex;
@@ -132,14 +145,20 @@
       justify-content: center;
       gap: 6px;
     }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; }
     .btn-primary {
-      background: rgba(45, 255, 136, 0.18);
-      border-color: var(--walk);
+      background: rgba(45, 255, 136, 0.20);
+      border: 2px solid var(--walk);
       color: var(--walk);
+    }
+    .btn-safe {
+      background: rgba(255, 184, 77, 0.14);
+      border-color: var(--warn);
+      color: var(--warn);
     }
     .btn-block { width: 100%; }
 
-    /* Minimal 2.5D Depth Scanner HUD */
+    /* Minimal 4-Button WebXR HUD */
     #xr-hud {
       position: fixed;
       inset: 0;
@@ -221,23 +240,6 @@
       pointer-events: none;
     }
     #toast.show { opacity: 1; }
-
-    #ARButton {
-      position: fixed !important;
-      bottom: 24px !important;
-      left: 50% !important;
-      transform: translateX(-50%) !important;
-      width: min(320px, calc(100% - 32px)) !important;
-      padding: 14px 18px !important;
-      border-radius: 12px !important;
-      border: 2px solid var(--walk) !important;
-      background: rgba(15, 36, 26, 0.96) !important;
-      color: var(--walk) !important;
-      font: 700 15px ui-monospace, monospace !important;
-      letter-spacing: 0.08em !important;
-      opacity: 1 !important;
-      z-index: 15 !important;
-    }
   </style>
 </head>
 <body>
@@ -245,15 +247,15 @@
     <div class="card">
       <h1>DOOM_SCAN // 2.5D DEPTH</h1>
       <p class="sub">
-        <strong>2.5 Labels:</strong> Walk to carve <strong>WALKABLE (z = 0)</strong> while ARCore
-        <strong>WebXR Depth Sensing</strong> captures real 3D <strong>OOB_HEIGHT</strong> for
-        walls, couches, desks, beds, and floor clutter on a crisp <strong>0.10m</strong> grid.
+        Walk to carve <strong>WALKABLE (z = 0)</strong> while capturing real 3D
+        <strong>OOB_HEIGHT</strong> on a <strong>0.10m</strong> grid.
       </p>
       <div id="xr-status" class="status-pill warn">Checking WebXR ARCore support...</div>
+      <div id="err-log"></div>
 
       <div id="insecure-help" class="warn-box">
         <strong>WebXR needs a secure origin on Chrome Android.</strong><br />
-        Enable Chrome's local LAN bypass once (no SSL certs needed):
+        Enable Chrome's local LAN bypass once:
         <ol style="margin: 6px 0 6px 18px; padding: 0;">
           <li>Open <code>chrome://flags/#unsafely-treat-insecure-origin-as-secure</code></li>
           <li>Set to <strong>Enabled</strong> and paste:
@@ -262,6 +264,17 @@
           <li>Tap <strong>Relaunch</strong>, then reload this page.</li>
         </ol>
         <button id="btn-copy-origin" class="btn btn-block" type="button">Copy Origin URL</button>
+      </div>
+
+      <div class="row">
+        <button id="btn-start-depth" class="btn btn-primary btn-block" type="button" disabled>
+          START AR (2.5D DEPTH SENSING)
+        </button>
+      </div>
+      <div class="row">
+        <button id="btn-start-safe" class="btn btn-safe btn-block" type="button" disabled>
+          START AR (SAFE MODE — HIT-TEST Z, NO DEPTH API)
+        </button>
       </div>
 
       <div class="row">
@@ -276,16 +289,13 @@
       </div>
 
       <div class="row">
-        <a class="btn btn-primary btn-block" href="/preview">Open PC 2.5D Heightmap Viewer &amp; Blender Push</a>
+        <a class="btn btn-block" href="/preview">Open PC 2.5D Heightmap Viewer &amp; Blender Push</a>
       </div>
     </div>
 
     <div class="card">
-      <div style="font-size: 12px; color: var(--muted); line-height: 1.6;">
-        <strong style="color: var(--ice);">Scanning Tip for Crisp Z-Heights:</strong><br />
-        &bull; Aim at the floor for 1 second at start so <code>floor_y</code> locks.<br />
-        &bull; Walk your open floor slowly panning slightly left/right over couches, desks, clutter, and walls.<br />
-        &bull; Colored depth dots show real captured heights live: <span style="color:#ffd166;">low</span> &rarr; <span style="color:#ff8c42;">mid</span> &rarr; <span style="color:#5ce1ff;">tall walls</span>.
+      <div style="font-size: 12px; color: var(--muted); line-height: 1.55;">
+        <strong style="color: var(--ice);">Note:</strong> If Chrome crashes on <em>2.5D Depth Sensing</em> right after the camera prompt, use <strong>Safe Mode (Hit-Test Z)</strong> — it skips ARCore's WebXR depth buffer and still records real 3D obstacle heights by panning the reticle across furniture and walls.
       </div>
     </div>
   </div>
@@ -295,7 +305,7 @@
     <div class="hud-top">
       <div class="hud-stats">
         <div class="line-walk" id="hud-walk">WALK: 0 pts • 0.0m²</div>
-        <div class="line-depth" id="hud-depth">DEPTH: waiting for ARCore...</div>
+        <div class="line-depth" id="hud-depth">DEPTH: initializing...</div>
         <div class="line-sync" id="hud-sync">Delta sync ready</div>
       </div>
       <canvas id="minimap" width="96" height="96"></canvas>
@@ -314,17 +324,29 @@
   <script type="importmap">
     {
       "imports": {
-        "three": "https://cdn.jsdelivr.net/npm/three@0.172.0/build/three.module.js",
-        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.172.0/examples/jsm/"
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
       }
     }
   </script>
 
   <script type="module">
     import * as THREE from 'three';
-    import { ARButton } from 'three/addons/webxr/ARButton.js';
 
-    const MIN_OOB_H = 0.10; // ~4 inches
+    // Guard Three.js internal WebXRManager from crashing if it calls GPU
+    // XRWebGLBinding.getDepthInformation() during a cpu-optimized depth session!
+    if (window.XRWebGLBinding && XRWebGLBinding.prototype.getDepthInformation) {
+      const _origGpuDepth = XRWebGLBinding.prototype.getDepthInformation;
+      XRWebGLBinding.prototype.getDepthInformation = function(view) {
+        try {
+          return _origGpuDepth.call(this, view);
+        } catch {
+          return null;
+        }
+      };
+    }
+
+    const MIN_OOB_H = 0.10;
     const MAX_OOB_H = 2.90;
     const WALK_STEP_M = 0.14;
     const DEPTH_INTERVAL_MS = 220;
@@ -333,8 +355,11 @@
     const landing = document.getElementById('landing');
     const xrHud = document.getElementById('xr-hud');
     const xrStatus = document.getElementById('xr-status');
+    const errLogEl = document.getElementById('err-log');
     const insecureHelp = document.getElementById('insecure-help');
     const originCopy = document.getElementById('origin-copy');
+    const btnStartDepth = document.getElementById('btn-start-depth');
+    const btnStartSafe = document.getElementById('btn-start-safe');
     const hudWalk = document.getElementById('hud-walk');
     const hudDepth = document.getElementById('hud-depth');
     const hudSync = document.getElementById('hud-sync');
@@ -342,6 +367,25 @@
     const btnArMesh = document.getElementById('btn-ar-mesh');
     const minimapCanvas = document.getElementById('minimap');
     const minimapCtx = minimapCanvas.getContext('2d');
+
+    function logToPc(level, msg) {
+      if (level === 'ERROR') {
+        errLogEl.style.display = 'block';
+        errLogEl.textContent += `[${level}] ${msg}\n`;
+      }
+      fetch('/api/client-log', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ level, msg: String(msg) })
+      }).catch(() => {});
+    }
+
+    window.addEventListener('error', (e) => {
+      logToPc('ERROR', `${e.message} (${e.filename}:${e.lineno})`);
+    });
+    window.addEventListener('unhandledrejection', (e) => {
+      logToPc('ERROR', `UnhandledPromise: ${e.reason?.message || e.reason}`);
+    });
 
     const inpRadius = document.getElementById('inp-radius');
     const inpRange = document.getElementById('inp-range');
@@ -364,7 +408,7 @@
       toastEl.textContent = msg;
       toastEl.classList.add('show');
       clearTimeout(toastTimer);
-      toastTimer = setTimeout(() => toastEl.classList.remove('show'), 1800);
+      toastTimer = setTimeout(() => toastEl.classList.remove('show'), 2000);
     }
 
     originCopy.textContent = window.location.origin;
@@ -380,47 +424,42 @@
       insecureHelp.style.display = 'block';
     } else if ('xr' in navigator) {
       navigator.xr.isSessionSupported('immersive-ar').then((ok) => {
-        xrStatus.textContent = ok
-          ? 'WebXR ARCore Ready — tap START AR below'
-          : 'No ARCore WebXR on this browser — use PC Viewer';
-        xrStatus.className = ok ? 'status-pill ok' : 'status-pill warn';
-      }).catch(() => {
+        if (ok) {
+          xrStatus.textContent = 'WebXR ARCore Ready';
+          xrStatus.className = 'status-pill ok';
+          btnStartDepth.disabled = false;
+          btnStartSafe.disabled = false;
+        } else {
+          xrStatus.textContent = 'No ARCore WebXR on this browser — use PC Viewer';
+          xrStatus.className = 'status-pill warn';
+        }
+      }).catch((err) => {
         xrStatus.textContent = 'WebXR check failed — use PC Viewer';
         xrStatus.className = 'status-pill warn';
+        logToPc('ERROR', `isSessionSupported: ${err.message}`);
       });
     } else {
       xrStatus.textContent = 'Desktop Browser — open PC 2.5D Heightmap Viewer';
       xrStatus.className = 'status-pill warn';
     }
 
-    // Three.js WebXR Setup (requests cpu-optimized depth-sensing as optional feature)
+    // Three.js Renderer
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.01, 35);
     const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     renderer.setSize(window.innerWidth, window.innerHeight);
     renderer.xr.enabled = true;
+    renderer.xr.setReferenceSpaceType('local');
     renderer.domElement.classList.add('webgl-layer');
     document.body.appendChild(renderer.domElement);
 
-    const arButton = ARButton.createButton(renderer, {
-      requiredFeatures: ['hit-test'],
-      optionalFeatures: ['depth-sensing', 'local-floor', 'dom-overlay'],
-      depthSensing: {
-        usagePreference: ['cpu-optimized'],
-        dataFormatPreference: ['luminance-alpha', 'float32']
-      },
-      domOverlay: { root: xrHud }
-    });
-    document.body.appendChild(arButton);
-
-    // Live AR visualization groups
     const arFeedbackGroup = new THREE.Group();
     const trailGroup = new THREE.Group();
     scene.add(arFeedbackGroup, trailGroup);
     let showArMesh = true;
 
-    // Live depth point-cloud preview ring buffer (900 height-colored dots in AR!)
+    // Live depth point-cloud preview ring buffer (900 height-colored dots in AR)
     const MAX_VIS_PTS = 900;
     const visPositions = new Float32Array(MAX_VIS_PTS * 3);
     const visColors = new Float32Array(MAX_VIS_PTS * 3);
@@ -438,7 +477,6 @@
     let visCount = 0;
 
     function heightToRgb(h) {
-      // Low clutter (<0.5m) = warm yellow, mid furniture (0.5-1.3m) = orange, tall walls (>1.3m) = icy cyan
       if (h < 0.50) return [1.0, 0.84, 0.25];
       if (h < 1.35) return [1.0, 0.52, 0.22];
       return [0.36, 0.88, 1.0];
@@ -478,7 +516,6 @@
       if (!ar || !showArMesh) return;
       const fy = typeof ar.floor_y === 'number' ? ar.floor_y : (floorY ?? 0);
 
-      // Draw actual height-accurate 2.5D boundary walls [x0, z0, x1, z1, h]
       const walls = ar.walls || [];
       if (walls.length > 0) {
         const tallPts = [];
@@ -505,6 +542,7 @@
     }
 
     // Scanner state
+    let activeSession = null;
     let floorY = null;
     let floorAutoLocked = false;
     let walkablePts = [];
@@ -523,7 +561,7 @@
     let sessionStartMs = 0;
     let syncCount = 0;
     let syncing = false;
-    let depthStatusText = 'waiting for ARCore...';
+    let depthStatusText = 'waiting...';
     let depthUsingCpu = false;
     let lastArFeedback = null;
 
@@ -577,6 +615,100 @@
       minimapCtx.fill();
     }
 
+    // Safe explicit AR session starter with automatic fallback + PC logging
+    async function startArSession(requestDepth) {
+      if (activeSession) return;
+      errLogEl.style.display = 'none';
+      errLogEl.textContent = '';
+
+      const opts = requestDepth
+        ? {
+            requiredFeatures: ['hit-test'],
+            optionalFeatures: ['depth-sensing', 'dom-overlay'],
+            depthSensing: {
+              usagePreference: ['cpu-optimized'],
+              dataFormatPreference: ['luminance-alpha', 'float32']
+            },
+            domOverlay: { root: xrHud }
+          }
+        : {
+            requiredFeatures: ['hit-test'],
+            optionalFeatures: ['dom-overlay'],
+            domOverlay: { root: xrHud }
+          };
+
+      logToPc('INFO', `1. requestSession(depth=${requestDepth})`);
+      let session = null;
+      try {
+        session = await navigator.xr.requestSession('immersive-ar', opts);
+      } catch (err) {
+        logToPc('ERROR', `requestSession(depth=${requestDepth}) failed: ${err.name}: ${err.message}`);
+        if (requestDepth) {
+          logToPc('INFO', 'Retrying without depth-sensing (Safe Mode)...');
+          return startArSession(false);
+        }
+        return;
+      }
+
+      // Safely inspect granted features (NEVER read session.depthUsage without try/catch!)
+      let enabledList = [];
+      try {
+        enabledList = session.enabledFeatures ? Array.from(session.enabledFeatures) : [];
+      } catch {}
+      let grantedUsage = null;
+      if (enabledList.includes('depth-sensing')) {
+        try {
+          grantedUsage = session.depthUsage;
+        } catch (err) {
+          logToPc('INFO', `depthUsage getter threw: ${err.message}`);
+        }
+      }
+      logToPc('INFO', `2. session started | features=[${enabledList.join(',')}] | depthUsage=${grantedUsage}`);
+
+      try {
+        await renderer.xr.setSession(session);
+      } catch (err) {
+        logToPc('ERROR', `renderer.xr.setSession failed: ${err.name}: ${err.message}`);
+        try { await session.end(); } catch {}
+        if (requestDepth) {
+          return startArSession(false);
+        }
+        return;
+      }
+
+      activeSession = session;
+      sessionStartMs = performance.now();
+      hitTestSource = null;
+      hitTestRequested = false;
+      landing.style.display = 'none';
+      xrHud.classList.add('active');
+
+      if (grantedUsage === 'cpu-optimized') {
+        depthUsingCpu = true;
+        depthStatusText = 'CPU LIVE';
+        showToast('ARCore Depth Active — walk & pan over furniture');
+      } else {
+        depthUsingCpu = false;
+        depthStatusText = requestDepth ? `HIT-TEST (${grantedUsage || 'no-depth'})` : 'SAFE HIT-TEST Z';
+        showToast('Hit-Test Z mode — walk & pan reticle over obstacles');
+      }
+      updateHud();
+
+      session.addEventListener('end', () => {
+        logToPc('INFO', 'Session ended cleanly');
+        activeSession = null;
+        hitTestSource = null;
+        hitTestRequested = false;
+        reticleValid = false;
+        xrHud.classList.remove('active');
+        landing.style.display = 'block';
+        syncDelta(true);
+      });
+    }
+
+    btnStartDepth.addEventListener('click', () => startArSession(true));
+    btnStartSafe.addEventListener('click', () => startArSession(false));
+
     // Minimal 4-Button Actions
     btnArMesh.addEventListener('click', () => {
       showArMesh = !showArMesh;
@@ -586,10 +718,7 @@
     });
 
     document.getElementById('btn-floor').addEventListener('click', () => {
-      if (!reticleValid) {
-        showToast('Aim at floor first');
-        return;
-      }
+      if (!reticleValid) { showToast('Aim at floor first'); return; }
       floorY = +lastReticlePos.y.toFixed(3);
       floorAutoLocked = true;
       showToast(`Floor locked: Y=${floorY.toFixed(2)}m`);
@@ -626,11 +755,9 @@
     });
 
     document.getElementById('btn-exit').addEventListener('click', () => {
-      const session = renderer.xr.getSession();
-      if (session) session.end();
+      if (activeSession) activeSession.end();
     });
 
-    // Delta Sync (walkable_append + depth_append -> live 2.5D AR overlay back!)
     async function syncDelta(force = false) {
       if (syncing) return;
       const newWalk = walkablePts.slice(syncedWalkIdx);
@@ -662,8 +789,7 @@
         pendingReset = false;
         syncCount += 1;
         const ms = Math.round(performance.now() - t0);
-        const kb = (bodyStr.length / 1024).toFixed(1);
-        hudSync.textContent = `Δ #${syncCount} • ${kb}KB • ${ms}ms`;
+        hudSync.textContent = `Δ #${syncCount} • ${(bodyStr.length / 1024).toFixed(1)}KB • ${ms}ms`;
         if (body.ar) {
           lastArFeedback = body.ar;
           rebuildArOverlay(body.ar);
@@ -671,10 +797,7 @@
           drawMinimap();
         }
       } catch (err) {
-        // Re-queue unsent depth points on transient Wi-Fi drop
-        if (batchDepth.length && pendingDepth.length < 3000) {
-          pendingDepth.unshift(...batchDepth);
-        }
+        if (batchDepth.length && pendingDepth.length < 3000) pendingDepth.unshift(...batchDepth);
         hudSync.textContent = `Sync err: ${err.message}`;
       } finally {
         syncing = false;
@@ -683,48 +806,19 @@
 
     setInterval(() => syncDelta(false), SYNC_INTERVAL_MS);
 
-    renderer.xr.addEventListener('sessionstart', () => {
-      landing.style.display = 'none';
-      xrHud.classList.add('active');
-      sessionStartMs = performance.now();
-      hitTestSource = null;
-      hitTestRequested = false;
-
-      const session = renderer.xr.getSession();
-      if (session?.depthUsage === 'cpu-optimized') {
-        depthUsingCpu = true;
-        depthStatusText = 'CPU LIVE';
-        showToast('ARCore Depth Active — walk & pan over furniture');
-      } else {
-        depthUsingCpu = false;
-        depthStatusText = `HIT-TEST (${session?.depthUsage || 'no-depth'})`;
-        showToast('ARCore hit-test mode — walk & pan over obstacles');
-      }
-      updateHud();
-
-      session.addEventListener('end', () => {
-        hitTestSource = null;
-        hitTestRequested = false;
-        reticleValid = false;
-        xrHud.classList.remove('active');
-        landing.style.display = 'block';
-        syncDelta(true);
-      });
-    });
-
     window.addEventListener('resize', () => {
       camera.aspect = window.innerWidth / window.innerHeight;
       camera.updateProjectionMatrix();
       renderer.setSize(window.innerWidth, window.innerHeight);
     });
 
-    // Main XR Frame Loop
     const tmpPos = new THREE.Vector3();
     const tmpQuat = new THREE.Quaternion();
     const tmpScale = new THREE.Vector3();
     const tmpNormal = new THREE.Vector3();
     const viewMat = new THREE.Matrix4();
     const tmpPt = new THREE.Vector3();
+    let loggedFirstDepth = false;
 
     renderer.setAnimationLoop((timestamp, frame) => {
       if (frame) {
@@ -745,7 +839,6 @@
           const t = viewerPose.transform;
           currentViewerPos.set(t.position.x, t.position.y, t.position.z);
 
-          // 1. Log WALKABLE breadcrumb every WALK_STEP_M
           const dist = lastWalkPos
             ? Math.hypot(currentViewerPos.x - lastWalkPos.x, currentViewerPos.z - lastWalkPos.z)
             : 999;
@@ -766,7 +859,6 @@
             drawMinimap();
           }
 
-          // 2. Sample WebXR CPU Depth Sensing (~20x15 sparse grid every 220ms)
           if (
             depthUsingCpu &&
             viewerPose.views.length > 0 &&
@@ -777,6 +869,10 @@
               const view = viewerPose.views[0];
               const depthInfo = frame.getDepthInformation(view);
               if (depthInfo) {
+                if (!loggedFirstDepth) {
+                  loggedFirstDepth = true;
+                  logToPc('INFO', `3. First CPU depth frame OK: ${depthInfo.width}x${depthInfo.height}`);
+                }
                 depthStatusText = `CPU ${depthInfo.width}x${depthInfo.height}`;
                 const P = view.projectionMatrix;
                 viewMat.fromArray(view.transform.matrix);
@@ -816,7 +912,7 @@
                 }
               }
             } catch (e) {
-              // Gracefully fall back to hit-test if runtime rejects getDepthInformation
+              logToPc('ERROR', `getDepthInformation failed: ${e.name}: ${e.message}`);
               depthUsingCpu = false;
               depthStatusText = 'HIT-TEST FALLBACK';
               updateHud();
@@ -824,7 +920,6 @@
           }
         }
 
-        // 3. Hit-test for accurate floor_y calibration + fallback Z sampling
         if (hitTestSource && refSpace) {
           const hits = frame.getHitTestResults(hitTestSource);
           if (hits.length > 0) {
@@ -841,7 +936,6 @@
                 floorY = +tmpPos.y.toFixed(3);
               }
 
-              // Passive hit-test Z capture (especially helpful if CPU depth isn't supported)
               if (!depthUsingCpu && floorY !== null && timestamp - lastHitDepthMs >= 110) {
                 const h = tmpPos.y - floorY;
                 if (h >= MIN_OOB_H && h <= MAX_OOB_H) {
