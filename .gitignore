@@ -5,7 +5,5 @@ data/apartment_scan.json
 data/apartment_scan.json.tmp
 data/dev_cert.pem
 data/dev_key.pem
-*.blend
-*.blend1
 *.glb
 .DS_Store
