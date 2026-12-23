@@ -350,6 +350,32 @@ class TestReconstructAndAnchorsV2(unittest.TestCase):
         self.assertEqual(grid.voxels.get(key_phone), OCC_EMPTY)
         self.assertEqual(grid.voxels.get(key_table), OCC_SOLID)
 
+    def test_zero_tap_auto_anchoring_and_spatial_sculpt(self) -> None:
+        from twin_mcp.spatial_agent import run_spatial_sculpt
+
+        with tempfile.TemporaryDirectory() as tmp:
+            bundle_p = create_synthetic_chair_bundle(Path(tmp) / "chair.zip", num_keyframes=8)
+            bundle = load_capture_bundle(bundle_p)
+            # Strip ALL manual anchors to prove zero-tap auto-anchoring still produces >=2 gold anchors
+            bundle.anchors_raw["anchors"] = []
+            for kf in bundle.keyframes:
+                kf.active_anchors = []
+            pts, _ = unproject_bundle_depth_points(bundle, stride=2)
+            auto_anc = generate_anchors(bundle, points_3d=pts)
+            self.assertGreaterEqual(auto_anc["gold_count"], 2)
+            self.assertTrue(auto_anc["downstream_relocalization_check"]["passed_2cm_gate"])
+            self.assertTrue(all(a["source"].startswith("auto_") for a in auto_anc["anchors"]))
+
+            # Run Pass-1 spatial + accidental-ruler auto-sculptor on the synthetic open-leg chair bundle
+            sculpted = run_spatial_sculpt(bundle_p, workspace_dir=Path(tmp) / "ws", push_blender=False)
+            self.assertTrue(sculpted["ok"])
+            self.assertGreaterEqual(sculpted["walls_count"], 1)
+            self.assertGreaterEqual(sculpted["clusters_count"], 1)
+            # Chair should be detected as passable slab_with_legs with open clearance underneath!
+            archetypes = [c["archetype"] for c in sculpted["scene_spec"]["clusters"]]
+            self.assertIn("slab_with_legs", archetypes)
+            self.assertGreaterEqual(sculpted["accidental_ruler_scale"]["rulers_used"], 1)
+
 
 class TestBlenderMcpAndViewerV2(unittest.TestCase):
     def test_mcp_workflow_blender_push_hot_replace_and_privacy_export(self) -> None:

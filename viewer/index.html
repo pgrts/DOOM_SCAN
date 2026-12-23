@@ -141,6 +141,7 @@
       <div class="row">
         <select id="sel-session" aria-label="Capture Session"></select>
         <button class="btn btn-gold" id="btn-demo" type="button">Load Open-Leg Chair Demo</button>
+        <button class="btn" id="btn-sculpt" type="button" style="border-color:#c084fc;color:#d8b4fe;background:rgba(192,132,252,0.14);">Auto-Sculpt (Walls + Rulers)</button>
         <button class="btn" id="btn-lock-pov" type="button">Lock 3D View to Keyframe POV: OFF</button>
         <button class="btn btn-green" id="btn-push-blender" type="button">Push Twin to Blender (:9876)</button>
       </div>
@@ -435,6 +436,34 @@
       const data = await res.json();
       await refreshSessions(data.session_id);
       statusBar.textContent = `Loaded ${data.session_id} • Open under-chair crawlspace verified in 3D voxels!`;
+    });
+
+    document.getElementById('btn-sculpt').addEventListener('click', async () => {
+      const sid = selSession.value;
+      if (!sid) {
+        statusBar.textContent = 'Select a scan session first.';
+        return;
+      }
+      statusBar.textContent = `Auto-sculpting ${sid} (Manhattan walls + 3D ray-carved clearances + accidental rulers)...`;
+      try {
+        const res = await fetch(`/api/session/${encodeURIComponent(sid)}/sculpt`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ push_blender: false }),
+        });
+        const data = await res.json();
+        if (!data.ok) {
+          statusBar.textContent = `Auto-sculpt error: ${data.error}`;
+          return;
+        }
+        await loadSession(sid);
+        const sc = data.accidental_ruler_scale || {};
+        statusBar.textContent =
+          `Sculpted ${data.walls_count} walls, ${data.clusters_count} clusters, ${data.gold_anchors} gold anchors ` +
+          `(MAP scale ${sc.scale ?? 1.0}x, rulers=${sc.rulers_used ?? 0}). Click Push Twin to Blender!`;
+      } catch (e) {
+        statusBar.textContent = `Auto-sculpt error: ${e.message}`;
+      }
     });
 
     document.getElementById('btn-push-blender').addEventListener('click', async () => {

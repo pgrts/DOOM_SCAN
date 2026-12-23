@@ -207,8 +207,16 @@ class ReceiverState:
         out_dir = self.session_out_dir(sid)
         if not zp.exists():
             raise FileNotFoundError(f"Unknown session: {sid}")
-        if not (out_dir / "teacher_brief.json").exists():
+        if not (out_dir / "teacher_brief.json").exists() or not (out_dir / "anchors.json").exists():
             run_reconstruction(zp, out_dir, voxel_size_m=0.04)
+        else:
+            # Upgrade previously cached 0-anchor runs with zero-tap auto-anchoring
+            try:
+                prev_anc = json.loads((out_dir / "anchors.json").read_text(encoding="utf-8"))
+                if int(prev_anc.get("total_candidates", 0)) == 0:
+                    run_reconstruction(zp, out_dir, voxel_size_m=0.04)
+            except Exception:
+                run_reconstruction(zp, out_dir, voxel_size_m=0.04)
 
         bundle = load_capture_bundle(zp)
         brief = json.loads((out_dir / "teacher_brief.json").read_text(encoding="utf-8"))
@@ -395,6 +403,33 @@ def make_handler(state: ReceiverState) -> type[BaseHTTPRequestHandler]:
             if path == "/api/demo":
                 try:
                     res = state.create_demo_session()
+                    self._send_json(200, res)
+                except Exception as exc:
+                    self._send_json(500, {"ok": False, "error": str(exc)})
+                return
+
+            m_sculpt = re.match(r"^/api/session/([^/]+)/sculpt$", path)
+            if m_sculpt:
+                try:
+                    from twin_mcp.spatial_agent import run_spatial_sculpt
+
+                    sid = _safe_id(m_sculpt.group(1))
+                    zp = state.session_zip_path(sid)
+                    if not zp.exists():
+                        self._send_json(404, {"ok": False, "error": f"Session not found: {sid}"})
+                        return
+                    raw_body = self._read_body(max_bytes=1024 * 1024)
+                    opts = json.loads(raw_body.decode("utf-8")) if raw_body else {}
+                    with state.lock:
+                        res = run_spatial_sculpt(
+                            zp,
+                            mcp=state.mcp,
+                            workspace_dir=state.captures_dir,
+                            ollama_model=opts.get("ollama_model") or None,
+                            push_blender=bool(opts.get("push_blender", False)),
+                            blender_host=state.blender_host,
+                            blender_port=state.blender_port,
+                        )
                     self._send_json(200, res)
                 except Exception as exc:
                     self._send_json(500, {"ok": False, "error": str(exc)})

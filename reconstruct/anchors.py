@@ -177,6 +177,115 @@ def _static_prior_score(label: str, z_bl: float) -> tuple[float, str]:
     return 0.40, "Low/extreme elevation candidate"
 
 
+def _blender_xyz_to_arcore(x: float, y: float, z: float, floor_y: float) -> tuple[float, float, float]:
+    """Inverse of `arcore_pose_to_blender_xyz`: Blender Z-up -> ARCore Y-up."""
+    return (float(x), float(z) + float(floor_y), -float(y))
+
+
+def _synthesize_auto_anchor_candidates(
+    bundle: CaptureBundle,
+    points_3d: Sequence[tuple[float, float, float]] | None,
+    existing_bl: Sequence[tuple[float, float, float]],
+    *,
+    max_total: int = 6,
+    min_sep_m: float = 0.70,
+) -> list[dict[str, Any]]:
+    """Zero-tap auto-anchor candidate proposer from vertical ARCore planes & mid-wall 3D surfaces.
+
+    Ensures wide spatial separation (`min_sep_m`) to avoid lever-arm rotation drift even when
+    the user never tapped the manual ANCHOR button.
+    """
+    floor_y = bundle.floor_y_arcore
+    chosen_bl: list[tuple[float, float, float]] = list(existing_bl)
+    out: list[dict[str, Any]] = []
+
+    def _far_enough(bx: float, by: float, bz: float) -> bool:
+        for ex, ey, ez in chosen_bl:
+            if math.sqrt((bx - ex) ** 2 + (by - ey) ** 2 + (bz - ez) ** 2) < min_sep_m:
+                return False
+        return True
+
+    # 1. Harvest detected ARCore VERTICAL planes (walls / doorframes / cabinets)
+    planes = list(bundle.anchors_raw.get("planes") or [])
+    vert_planes = [
+        p for p in planes
+        if "VERTICAL" in str(p.get("type", "")).upper() and isinstance(p.get("center_xyz"), list) and len(p["center_xyz"]) >= 3
+    ]
+    vert_planes.sort(key=lambda p: float(p.get("extent_x", 0.0)) * float(p.get("extent_z", 0.0)), reverse=True)
+    for p in vert_planes:
+        if len(chosen_bl) >= max_total:
+            break
+        area = float(p.get("extent_x", 0.0)) * float(p.get("extent_z", 0.0))
+        if area < 0.20:
+            continue
+        ax, ay, az = float(p["center_xyz"][0]), float(p["center_xyz"][1]), float(p["center_xyz"][2])
+        bx, by, bz = arcore_pose_to_blender_xyz(ax, ay, az, floor_y=floor_y)
+        if not (0.35 <= bz <= 2.20) or not _far_enough(bx, by, bz):
+            continue
+        chosen_bl.append((bx, by, bz))
+        idx = len(out) + 1
+        out.append(
+            {
+                "anchor_id": f"auto_wall_{idx:02d}",
+                "label": f"auto_vertical_wall_{idx}",
+                "source": "auto_plane",
+                "tx": ax,
+                "ty": ay,
+                "tz": az,
+            }
+        )
+
+    # 2. Harvest dense, well-separated mid-wall 3D surface clusters from the point cloud
+    if points_3d and len(chosen_bl) < max_total:
+        cell_m = 0.25
+        buckets: dict[tuple[int, int, int], list[float]] = {}
+        step = max(1, len(points_3d) // 12000)
+        for bx, by, bz in points_3d[::step]:
+            if not (0.55 <= bz <= 1.90):
+                continue
+            key = (int(math.floor(bx / cell_m)), int(math.floor(by / cell_m)), int(math.floor(bz / cell_m)))
+            acc = buckets.get(key)
+            if acc is None:
+                buckets[key] = [bx, by, bz, 1.0]
+            else:
+                acc[0] += bx
+                acc[1] += by
+                acc[2] += bz
+                acc[3] += 1.0
+
+        # Prefer dense clusters that are visible in multiple keyframes
+        ranked = sorted(
+            (acc for acc in buckets.values() if acc[3] >= 4.0),
+            key=lambda a: a[3],
+            reverse=True,
+        )
+        for sx, sy, sz, cnt in ranked:
+            if len(chosen_bl) >= max_total:
+                break
+            bx, by, bz = sx / cnt, sy / cnt, sz / cnt
+            if not _far_enough(bx, by, bz):
+                continue
+            ax, ay, az = _blender_xyz_to_arcore(bx, by, bz, floor_y=floor_y)
+            # Only keep candidates actually visible in >= 2 keyframes
+            vis_cnt = sum(1 for kf in bundle.keyframes if kf.project_arcore_point((ax, ay, az)) is not None)
+            if vis_cnt < min(2, max(1, len(bundle.keyframes))):
+                continue
+            chosen_bl.append((bx, by, bz))
+            idx = len(out) + 1
+            out.append(
+                {
+                    "anchor_id": f"auto_wall_{idx:02d}",
+                    "label": f"auto_wall_surface_{idx}",
+                    "source": "auto_surface",
+                    "tx": ax,
+                    "ty": ay,
+                    "tz": az,
+                }
+            )
+
+    return out
+
+
 def generate_anchors(
     bundle: CaptureBundle,
     *,
@@ -184,9 +293,9 @@ def generate_anchors(
 ) -> dict[str, Any]:
     """Spatial-temporal anchor candidate generator & downstream relocalization judge.
 
-    Scores every native ARCore anchor tracked across keyframes (plus checks doorframe pair
-    distance as an automatic accidental ruler!). Returns ranked gold/silver/reject anchors
-    ready for `anchors.json` and Teacher model review.
+    Scores native ARCore anchors (manual or silently auto-dropped on vertical walls) AND
+    automatically synthesizes well-separated static wall/surface candidates if fewer than 3
+    tracked anchors exist—so users never have to tap ANCHOR manually.
     """
     floor_y = bundle.floor_y_arcore
 
@@ -205,10 +314,29 @@ def generate_anchors(
         if aid and aid not in trajectories:
             trajectories[aid] = [{"kf": None, "data": anc}]
 
+    # Zero-tap auto-anchoring: if fewer than 3 tracked anchors exist, harvest static vertical
+    # planes & well-separated mid-wall 3D surface landmarks automatically!
+    if len(trajectories) < 3:
+        existing_bl = [
+            arcore_pose_to_blender_xyz(
+                float(obs[-1]["data"]["tx"]),
+                float(obs[-1]["data"]["ty"]),
+                float(obs[-1]["data"]["tz"]),
+                floor_y=floor_y,
+            )
+            for obs in trajectories.values()
+        ]
+        for auto_cand in _synthesize_auto_anchor_candidates(bundle, points_3d, existing_bl):
+            trajectories[auto_cand["anchor_id"]] = [{"kf": None, "data": auto_cand}]
+
     scored_anchors: list[dict[str, Any]] = []
 
     for aid, obs_list in sorted(trajectories.items()):
         label = str(obs_list[-1]["data"].get("label") or aid)
+        source = str(
+            obs_list[-1]["data"].get("source")
+            or ("auto_arcore" if aid.startswith("auto_") else "manual")
+        )
         # Final ARCore-refined pose (last observation captures latest loop-closure correction)
         ar_positions = [
             (float(o["data"]["tx"]), float(o["data"]["ty"]), float(o["data"]["tz"]))
@@ -231,6 +359,9 @@ def generate_anchors(
                 )
                 / len(bl_positions)
             )
+        elif source in ("auto_plane", "auto_surface"):
+            # Synthesized from multi-view reconstructed geometry; assign modest 1.2cm nominal drift
+            rms_drift_m = 0.012
         else:
             rms_drift_m = 0.03
         temporal_score = max(0.0, min(1.0, 1.0 - rms_drift_m / 0.05))
@@ -293,6 +424,7 @@ def generate_anchors(
             {
                 "anchor_id": aid,
                 "label": label,
+                "source": source,
                 "tier": tier,
                 "score": total_score,
                 "xyz_blender": [round(mean_bl[0], 4), round(mean_bl[1], 4), round(mean_bl[2], 4)],

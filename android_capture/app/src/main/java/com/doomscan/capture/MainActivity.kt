@@ -95,6 +95,7 @@ class MainActivity : AppCompatActivity(), GLSurfaceView.Renderer {
     private var lastKfPose: Pose? = null
     private var lastTracePose: Pose? = null
     private var lastKfTimeNs: Long = 0L
+    private var lastAutoAnchorNs: Long = 0L
     private var lastUiUpdateMs: Long = 0L
     private var depthSupported = false
     private var estFloorYArCore = -1.25f
@@ -282,7 +283,7 @@ class MainActivity : AppCompatActivity(), GLSurfaceView.Renderer {
             lastTracePose = pose
         }
 
-        // Drop static ARCore anchor at center crosshair
+        // Drop static ARCore anchor at center crosshair (manual tap OR silent background auto-anchor on vertical walls)
         if (tracking && pendingAnchorDrop.compareAndSet(true, false)) {
             val hits = frame.hitTest(viewportWidth * 0.5f, viewportHeight * 0.5f)
             val hit = hits.firstOrNull { h -> h.trackable is Plane || h.distance in 0.25f..6.0f }
@@ -305,6 +306,38 @@ class MainActivity : AppCompatActivity(), GLSurfaceView.Renderer {
             } else {
                 runOnUiThread {
                     Toast.makeText(this, "Aim at textured wall/doorframe to drop anchor", Toast.LENGTH_SHORT).show()
+                }
+            }
+        } else if (tracking && isRecording.get() && trackedAnchors.size < 10 && frame.timestamp - lastAutoAnchorNs >= 1_500_000_000L) {
+            // Zero-tap auto-anchoring: silently drop ARCore anchors on well-separated vertical wall planes
+            val hits = frame.hitTest(viewportWidth * 0.5f, viewportHeight * 0.5f)
+            val wallHit = hits.firstOrNull { h ->
+                val tr = h.trackable
+                tr is Plane &&
+                    tr.trackingState == TrackingState.TRACKING &&
+                    tr.type == Plane.Type.VERTICAL &&
+                    h.distance in 0.45f..4.5f
+            }
+            if (wallHit != null) {
+                val hp = wallHit.hitPose
+                val farEnough = trackedAnchors.none { existing ->
+                    val ep = existing.anchor.pose
+                    val dx = hp.tx() - ep.tx()
+                    val dy = hp.ty() - ep.ty()
+                    val dz = hp.tz() - ep.tz()
+                    sqrt(dx * dx + dy * dy + dz * dz) < 0.75f
+                }
+                if (farEnough) {
+                    val idx = trackedAnchors.size + 1
+                    trackedAnchors.add(
+                        TrackedAnchorEntry(
+                            anchorId = String.format(Locale.US, "auto_%02d", idx),
+                            label = "auto_vertical_wall_$idx",
+                            anchor = wallHit.createAnchor(),
+                            createdKeyframe = writer?.keyframeCount ?: 0
+                        )
+                    )
+                    lastAutoAnchorNs = frame.timestamp
                 }
             }
         }

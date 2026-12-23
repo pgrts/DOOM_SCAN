@@ -162,6 +162,21 @@ TOOLS: list[dict[str, Any]] = [
         },
     },
     {
+        "name": "auto_sculpt_bundle",
+        "description": "Run Pass-1 geometric + accidental-ruler auto-sculpting (Manhattan walls, 3D ray-carved furniture clearances, MAP scale) and optional Pass-2 local Qwen2.5-VL refinement on a capture bundle.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "bundle_path": {"type": "string"},
+                "dense_ply_path": {"type": "string"},
+                "ollama_model": {"type": "string"},
+                "push_blender": {"type": "boolean", "default": False},
+            },
+            "required": ["bundle_path"],
+            "additionalProperties": False,
+        },
+    },
+    {
         "name": "build_in_blender",
         "description": "Build or rebuild the active scene_spec.json inside Blender 5.2 (:9876) and optionally export .glb / .blend.",
         "inputSchema": {
@@ -369,6 +384,20 @@ class DoomMcpV2Server:
                 )
             self._log_trajectory(name, args, out)
             return out
+
+        if name == "auto_sculpt_bundle":
+            from twin_mcp.spatial_agent import run_spatial_sculpt
+
+            return run_spatial_sculpt(
+                args["bundle_path"],
+                mcp=self,
+                workspace_dir=self.workspace_dir,
+                dense_ply_path=args.get("dense_ply_path"),
+                ollama_model=args.get("ollama_model"),
+                push_blender=bool(args.get("push_blender", False)),
+                blender_host=self.blender_host,
+                blender_port=self.blender_port,
+            )
 
         if name == "build_in_blender":
             if not self.spec_path.exists():
