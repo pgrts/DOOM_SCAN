@@ -7,8 +7,6 @@ import android.opengl.GLSurfaceView
 import android.os.Build
 import android.os.Bundle
 import android.view.Surface
-import android.view.TextureView
-import android.view.View
 import android.widget.Button
 import android.widget.EditText
 import android.widget.TextView
@@ -38,12 +36,11 @@ import kotlin.math.min
 import kotlin.math.sqrt
 
 /**
- * DOOM_SCAN v2 Native ARCore Capture Activity (Pixel 8a / Android 8+).
+ * DOOM_SCAN v2 Native 1-Camera ARCore Capture Activity (Pixel 8a / Android 8+).
  *
  * Barebones UI:
- *  - Rear ARCore 6DoF + RGB + 16-bit raw depth + live ARCore Anchor trajectories
+ *  - Rear ARCore 6DoF + RGB + 16-bit raw depth + silent background auto wall anchors
  *  - Continuous 3D phone free-space trace (wherever the phone physically goes is 3D EMPTY space)
- *  - Optional experimental concurrent 2-CAM front camera PiP capture
  *  - Live 3D AR wireframe overlay showing ONLY high-confidence (>=0.80) Blender MCP geometry
  */
 class MainActivity : AppCompatActivity(), GLSurfaceView.Renderer {
@@ -59,7 +56,6 @@ class MainActivity : AppCompatActivity(), GLSurfaceView.Renderer {
     }
 
     private lateinit var glView: GLSurfaceView
-    private lateinit var auxCameraView: TextureView
     private lateinit var txtStatus: TextView
     private lateinit var txtPose: TextView
     private lateinit var txtHint: TextView
@@ -67,12 +63,10 @@ class MainActivity : AppCompatActivity(), GLSurfaceView.Renderer {
     private lateinit var btnRec: Button
     private lateinit var btnAnchor: Button
     private lateinit var btnSnap: Button
-    private lateinit var btnDualCam: Button
     private lateinit var btnExport: Button
 
     private val bgRenderer = CameraBackgroundRenderer()
     private val twinOverlay = TwinOverlayRenderer()
-    private var auxCamera: AuxCameraCapture? = null
     private val ioExecutor = Executors.newSingleThreadExecutor()
     private val pollExecutor: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor()
     private val trackedAnchors = CopyOnWriteArrayList<TrackedAnchorEntry>()
@@ -90,7 +84,6 @@ class MainActivity : AppCompatActivity(), GLSurfaceView.Renderer {
     private val pendingSnap = AtomicBoolean(false)
     private val pendingAnchorDrop = AtomicBoolean(false)
     private val isExporting = AtomicBoolean(false)
-    private val dualCamEnabled = AtomicBoolean(false)
 
     private var lastKfPose: Pose? = null
     private var lastTracePose: Pose? = null
@@ -99,7 +92,6 @@ class MainActivity : AppCompatActivity(), GLSurfaceView.Renderer {
     private var lastUiUpdateMs: Long = 0L
     private var depthSupported = false
     private var estFloorYArCore = -1.25f
-    private var dualCamStatus = "2-CAM: off"
     @Volatile
     private var pcStatus = "PC:..."
     @Volatile
@@ -110,7 +102,6 @@ class MainActivity : AppCompatActivity(), GLSurfaceView.Renderer {
         setContentView(R.layout.activity_main)
 
         glView = findViewById(R.id.glSurfaceView)
-        auxCameraView = findViewById(R.id.auxCameraView)
         txtStatus = findViewById(R.id.txtStatus)
         txtPose = findViewById(R.id.txtPose)
         txtHint = findViewById(R.id.txtHint)
@@ -118,7 +109,6 @@ class MainActivity : AppCompatActivity(), GLSurfaceView.Renderer {
         btnRec = findViewById(R.id.btnRec)
         btnAnchor = findViewById(R.id.btnAnchor)
         btnSnap = findViewById(R.id.btnSnap)
-        btnDualCam = findViewById(R.id.btnDualCam)
         btnExport = findViewById(R.id.btnExport)
 
         val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
@@ -132,17 +122,13 @@ class MainActivity : AppCompatActivity(), GLSurfaceView.Renderer {
         glView.renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
 
         writer = CaptureBundleWriter(this)
-        auxCamera = AuxCameraCapture(this, auxCameraView) { statusMsg ->
-            dualCamStatus = statusMsg
-            runOnUiThread { txtHint.text = statusMsg }
-        }
 
         btnRec.setOnClickListener {
             val next = !isRecording.get()
             isRecording.set(next)
             btnRec.text = if (next) "PAUSE" else "REC"
             txtHint.text = if (next) {
-                "Recording 6DoF + RGB + 3D phone free-space trace..."
+                "Recording 6DoF + RGB + auto wall anchors + 3D phone free-space..."
             } else {
                 "Paused (${writer?.keyframeCount ?: 0} KFs). Tap EXPORT when done."
             }
@@ -150,23 +136,6 @@ class MainActivity : AppCompatActivity(), GLSurfaceView.Renderer {
 
         btnAnchor.setOnClickListener { pendingAnchorDrop.set(true) }
         btnSnap.setOnClickListener { pendingSnap.set(true) }
-
-        btnDualCam.setOnClickListener {
-            val enable = !dualCamEnabled.get()
-            dualCamEnabled.set(enable)
-            if (enable) {
-                auxCameraView.visibility = View.VISIBLE
-                btnDualCam.text = "2-CAM ON"
-                auxCamera?.start()
-            } else {
-                auxCamera?.stop()
-                auxCameraView.visibility = View.GONE
-                btnDualCam.text = "2-CAM"
-                dualCamStatus = "2-CAM: off"
-                txtHint.text = dualCamStatus
-            }
-        }
-
         btnExport.setOnClickListener { exportCurrentSession() }
 
         // Poll ONLY high-confidence (>= 0.80) Blender MCP geometry every 3s for barebones AR overlay
@@ -197,7 +166,6 @@ class MainActivity : AppCompatActivity(), GLSurfaceView.Renderer {
             }
             session?.resume()
             glView.onResume()
-            if (dualCamEnabled.get()) auxCamera?.start()
         } catch (e: Exception) {
             txtStatus.text = "ARCore error: ${e.message}"
         }
@@ -205,14 +173,12 @@ class MainActivity : AppCompatActivity(), GLSurfaceView.Renderer {
 
     override fun onPause() {
         super.onPause()
-        auxCamera?.stop()
         glView.onPause()
         session?.pause()
     }
 
     override fun onDestroy() {
         super.onDestroy()
-        auxCamera?.stop()
         pollExecutor.shutdownNow()
         ioExecutor.shutdownNow()
         session?.close()
@@ -346,8 +312,7 @@ class MainActivity : AppCompatActivity(), GLSurfaceView.Renderer {
         val forceSnap = pendingSnap.compareAndSet(true, false)
         val shouldAutoCapture = tracking && isRecording.get() && shouldCaptureKeyframe(pose, frame.timestamp)
         if (tracking && (forceSnap || shouldAutoCapture)) {
-            val auxBytes = if (dualCamEnabled.get()) auxCamera?.consumeLatestJpeg() else null
-            val captured = writer?.captureKeyframe(frame, trackedAnchors, manualSnap = forceSnap, auxJpegBytes = auxBytes) == true
+            val captured = writer?.captureKeyframe(frame, trackedAnchors, manualSnap = forceSnap) == true
             if (captured) {
                 lastKfPose = pose
                 lastKfTimeNs = frame.timestamp
@@ -367,8 +332,8 @@ class MainActivity : AppCompatActivity(), GLSurfaceView.Renderer {
                 txtStatus.text = "$stateStr • $kfs KFs • $pts 3D-Free • $anch ANCH"
                 txtPose.text = String.format(
                     Locale.US,
-                    "%s | 6DoF:(%.2f,%.2f,%.2f) | Twin:%d | %s",
-                    pcStatus, pose.tx(), pose.ty(), pose.tz(), overlayN, dualCamStatus
+                    "%s | 6DoF:(%.2f,%.2f,%.2f) | Twin:%d | Depth:%s",
+                    pcStatus, pose.tx(), pose.ty(), pose.tz(), overlayN, if (depthSupported) "RAW16" else "OFF"
                 )
             }
         }

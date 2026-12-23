@@ -37,7 +37,6 @@ class CaptureBundleWriter(private val context: Context) {
     val sessionId: String = "scan_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
     val sessionDir: File = File(context.cacheDir, "bundles/$sessionId")
     private val framesDir = File(sessionDir, "frames")
-    private val framesAuxDir = File(sessionDir, "frames_aux")
     private val depthDir = File(sessionDir, "depth")
     private val posesFile = File(sessionDir, "poses.jsonl")
     private val walkFile = File(sessionDir, "walkable_trace.jsonl")
@@ -50,7 +49,6 @@ class CaptureBundleWriter(private val context: Context) {
 
     init {
         framesDir.mkdirs()
-        framesAuxDir.mkdirs()
         depthDir.mkdirs()
     }
 
@@ -69,8 +67,7 @@ class CaptureBundleWriter(private val context: Context) {
     fun captureKeyframe(
         frame: Frame,
         trackedAnchors: List<TrackedAnchorEntry>,
-        manualSnap: Boolean = false,
-        auxJpegBytes: ByteArray? = null
+        manualSnap: Boolean = false
     ): Boolean {
         val camera = frame.camera
         val camImage: Image = try {
@@ -91,12 +88,6 @@ class CaptureBundleWriter(private val context: Context) {
             camImage.close()
         }
         File(sessionDir, rgbRel).writeBytes(jpegBytes)
-
-        var auxRel: String? = null
-        if (auxJpegBytes != null && auxJpegBytes.isNotEmpty()) {
-            auxRel = "frames_aux/${kfId}_aux.jpg"
-            File(sessionDir, auxRel).writeBytes(auxJpegBytes)
-        }
 
         // Acquire 16-bit Raw Depth + 8-bit Confidence (fallback to smoothed 16-bit depth if needed)
         var depthRel: String? = null
@@ -178,7 +169,6 @@ class CaptureBundleWriter(private val context: Context) {
             .put("manual_snap", manualSnap)
             .put("tracking_state", camera.trackingState.name)
             .put("rgb_file", rgbRel)
-            .put("aux_rgb_file", auxRel ?: JSONObject.NULL)
             .put("depth_file", depthRel ?: JSONObject.NULL)
             .put("conf_file", confRel ?: JSONObject.NULL)
             .put("depth_width", depthW)

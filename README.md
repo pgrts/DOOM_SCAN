@@ -10,11 +10,10 @@ Lean, real-data-first pipeline for building **90%-confident, game-ready apartmen
 
 ```text
 DOOM_SCAN/
-├── android_capture/               # 1. Our own tiny native Android Kotlin + ARCore recorder app
+├── android_capture/               # 1. Our own tiny native 1-Camera Android Kotlin + ARCore recorder app
 │   └── app/src/main/java/com/doomscan/capture/
-│       ├── MainActivity.kt        #    Barebones 2-CAM view + live high-confidence Blender MCP AR wireframe + REC/ANCHOR/SNAP/EXPORT
-│       ├── CaptureBundleWriter.kt #    RGB JPEG + optional 2nd-cam aux JPEG + K + 6DoF + 16-bit depth + anchor tracks + 3D phone trace -> bundle.zip
-│       ├── AuxCameraCapture.kt    #    Experimental concurrent Camera2 front PiP + aux frame capture (graceful fallback if HAL locks)
+│       ├── MainActivity.kt        #    Barebones 1-cam rear ARCore + silent auto wall anchors + live high-confidence Blender AR wireframe
+│       ├── CaptureBundleWriter.kt #    Rear RGB JPEG + K + 6DoF + 16-bit depth + anchor tracks + 3D phone free-space trace -> bundle.zip
 │       ├── TwinOverlayRenderer.kt #    GLES 2.0 wireframe overlay polling /api/twin/live (>=0.80 confidence only; zero noisy iceblocks)
 │       └── CameraBackgroundRenderer.kt
 ├── reconstruct/                   # 2. Pure-stdlib 3D reconstruction, ray-carved voxels & anchoring
@@ -61,9 +60,7 @@ Open `http://localhost:8000` and click **Load Open-Leg Chair Demo** to inspect t
 2. Connect your Pixel 8a via USB (USB Debugging enabled) and click **Run** (or `adb install app/build/outputs/apk/debug/app-debug.apk`).
 3. Inside the app:
    - Enter your PC's LAN URL shown by `viewer.server` (e.g. `http://192.168.1.100:8000`). The app polls `/api/twin/live?min_confidence=0.80` to render **only high-confidence sculpted Blender MCP wireframes + gold anchors** in live AR.
-   - Optionally tap **2-CAM** to enable concurrent front Camera2 PiP + `frames_aux/` capture alongside ARCore (gracefully falls back if the device HAL locks the second stream).
-   - Tap **ANCHOR** on 2–3 static spots (e.g. left & right corners of a doorframe, plus an outlet/wall corner).
-   - Tap **REC**, walk slowly for 15–20 seconds (wherever the phone physically passes is logged as a strict 3D `walkable_trace.jsonl` free-space sphere so peering over beds/tables never erases furniture underneath), then tap **EXPORT**.
+   - Tap **REC** and walk slowly for 15–20 seconds — the app **silently auto-drops wall anchors** in the background (you can still tap **ANCHOR** manually on a doorframe if you want) and logs every 3D phone position to `walkable_trace.jsonl` as strict 3D empty space. Tap **EXPORT** when done.
    - Your `scan_*.zip` bundle automatically uploads to `captures/` on your PC (and saves a copy on the phone for direct upload to Google Colab).
 
 ### 3. Run Real GPU Reconstruction on Google Colab (`colab/reconstruct_mapanything.ipynb`)
