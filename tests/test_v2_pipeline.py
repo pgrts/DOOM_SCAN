@@ -376,6 +376,39 @@ class TestReconstructAndAnchorsV2(unittest.TestCase):
             self.assertIn("slab_with_legs", archetypes)
             self.assertGreaterEqual(sculpted["accidental_ruler_scale"]["rulers_used"], 1)
 
+    def test_spatiallm_bridge_hybrid_clearances_doors_and_rulers(self) -> None:
+        from twin_mcp.spatiallm_bridge import import_spatiallm_layout
+
+        sample_layout = "\n".join(
+            [
+                "wall_0=Wall(-1.80, 2.60, 0.0, 1.80, 2.60, 0.0, 2.45, 0.10)",
+                "door_0=Door(wall_0, -0.40, 2.60, 1.02, 0.82, 2.04)",
+                "window_0=Window(wall_0, 0.90, 2.60, 1.35, 1.10, 1.20)",
+                "bbox_0=Bbox(chair, 0.0, 1.20, 0.46, 0.0, 0.56, 0.56, 0.92)",
+                "bbox_1=Bbox(desk, -1.0, 1.80, 0.37, 0.0, 1.20, 0.60, 0.74)",
+            ]
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            bundle_p = create_synthetic_chair_bundle(Path(tmp) / "chair.zip", num_keyframes=8)
+            res = import_spatiallm_layout(
+                sample_layout,
+                workspace_dir=Path(tmp) / "ws",
+                bundle_path=bundle_p,
+                push_blender=False,
+            )
+            self.assertTrue(res["ok"])
+            self.assertEqual(res["walls_count"], 1)
+            self.assertEqual(res["doors_count"], 1)
+            self.assertEqual(res["windows_count"], 1)
+            # 2 doorframe gold anchors + 1 window gold anchor
+            self.assertGreaterEqual(res["gold_anchors"], 3)
+            # Door width + height + desk height registered as accidental rulers
+            self.assertGreaterEqual(res["accidental_ruler_scale"]["rulers_used"], 2)
+            # Chair Bbox fused with 3D ray-carved bundle voxels -> upgraded to slab_with_legs!
+            chair = next(c for c in res["scene_spec"]["clusters"] if c["label"] == "chair")
+            self.assertEqual(chair["archetype"], "slab_with_legs")
+            self.assertGreaterEqual(chair["seat_height_m"], 0.32)
+
 
 class TestBlenderMcpAndViewerV2(unittest.TestCase):
     def test_mcp_workflow_blender_push_hot_replace_and_privacy_export(self) -> None:

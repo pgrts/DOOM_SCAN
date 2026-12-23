@@ -305,8 +305,12 @@ def unproject_bundle_depth_points(
     return points, rays
 
 
-def write_ply_xyz(points: list[tuple[float, float, float]], out_path: str | Path) -> Path:
-    """Write a clean ASCII PLY point cloud (Blender & CloudCompare compatible)."""
+def write_ply_xyz(
+    points: list[tuple[float, float, float]],
+    out_path: str | Path,
+    colors: list[tuple[int, int, int]] | None = None,
+) -> Path:
+    """Write an ASCII PLY point cloud with XYZ+RGB (compatible with SpatialLM, Blender & CloudCompare)."""
     p = Path(out_path)
     p.parent.mkdir(parents=True, exist_ok=True)
     header = (
@@ -316,12 +320,20 @@ def write_ply_xyz(points: list[tuple[float, float, float]], out_path: str | Path
         "property float x\n"
         "property float y\n"
         "property float z\n"
+        "property uchar red\n"
+        "property uchar green\n"
+        "property uchar blue\n"
         "end_header\n"
     )
+    use_colors = colors is not None and len(colors) == len(points)
     with p.open("w", encoding="utf-8") as fh:
         fh.write(header)
-        for x, y, z in points:
-            fh.write(f"{x:.4f} {y:.4f} {z:.4f}\n")
+        if use_colors and colors is not None:
+            for (x, y, z), (r, g, b) in zip(points, colors):
+                fh.write(f"{x:.4f} {y:.4f} {z:.4f} {int(r) & 255} {int(g) & 255} {int(b) & 255}\n")
+        else:
+            for x, y, z in points:
+                fh.write(f"{x:.4f} {y:.4f} {z:.4f} 180 180 180\n")
     return p
 
 

@@ -435,6 +435,33 @@ def make_handler(state: ReceiverState) -> type[BaseHTTPRequestHandler]:
                     self._send_json(500, {"ok": False, "error": str(exc)})
                 return
 
+            if path == "/api/spatiallm/import":
+                try:
+                    from twin_mcp.spatiallm_bridge import import_spatiallm_layout
+
+                    raw_body = self._read_body(max_bytes=5 * 1024 * 1024)
+                    opts = json.loads(raw_body.decode("utf-8")) if raw_body else {}
+                    layout_src = opts.get("layout_text") or opts.get("layout_path")
+                    if not layout_src:
+                        self._send_json(400, {"ok": False, "error": "Missing layout_text or layout_path"})
+                        return
+                    sid = opts.get("session_id")
+                    bp = state.session_zip_path(_safe_id(sid)) if sid else None
+                    with state.lock:
+                        res = import_spatiallm_layout(
+                            layout_src,
+                            mcp=state.mcp,
+                            workspace_dir=state.captures_dir,
+                            bundle_path=bp if (bp and bp.exists()) else None,
+                            push_blender=bool(opts.get("push_blender", False)),
+                            blender_host=state.blender_host,
+                            blender_port=state.blender_port,
+                        )
+                    self._send_json(200, res)
+                except Exception as exc:
+                    self._send_json(500, {"ok": False, "error": str(exc)})
+                return
+
             if path == "/api/blender/push":
                 try:
                     spec_p = state.mcp.spec_path

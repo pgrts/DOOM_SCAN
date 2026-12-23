@@ -177,6 +177,20 @@ TOOLS: list[dict[str, Any]] = [
         },
     },
     {
+        "name": "import_spatiallm_layout",
+        "description": "Import Manycore SpatialLM-Qwen-0.5B / SpatialLM1.1 layout output (Wall/Door/Window/Bbox), extract doorframe gold anchors & accidental rulers, upgrade furniture boxes with 3D ray-carved under-clearances, and optionally push to Blender 5.2.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "layout_text_or_path": {"type": "string"},
+                "bundle_path": {"type": "string"},
+                "push_blender": {"type": "boolean", "default": False},
+            },
+            "required": ["layout_text_or_path"],
+            "additionalProperties": False,
+        },
+    },
+    {
         "name": "build_in_blender",
         "description": "Build or rebuild the active scene_spec.json inside Blender 5.2 (:9876) and optionally export .glb / .blend.",
         "inputSchema": {
@@ -394,6 +408,19 @@ class DoomMcpV2Server:
                 workspace_dir=self.workspace_dir,
                 dense_ply_path=args.get("dense_ply_path"),
                 ollama_model=args.get("ollama_model"),
+                push_blender=bool(args.get("push_blender", False)),
+                blender_host=self.blender_host,
+                blender_port=self.blender_port,
+            )
+
+        if name == "import_spatiallm_layout":
+            from twin_mcp.spatiallm_bridge import import_spatiallm_layout
+
+            return import_spatiallm_layout(
+                args["layout_text_or_path"],
+                mcp=self,
+                workspace_dir=self.workspace_dir,
+                bundle_path=args.get("bundle_path"),
                 push_blender=bool(args.get("push_blender", False)),
                 blender_host=self.blender_host,
                 blender_port=self.blender_port,
