@@ -374,8 +374,10 @@ class MainActivity : AppCompatActivity(), GLSurfaceView.Renderer {
         try {
             val conn = (URL("$base/api/twin/live?min_confidence=0.80").openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
+                useCaches = false
                 connectTimeout = 1500
                 readTimeout = 2000
+                setRequestProperty("Connection", "close")
             }
             if (conn.responseCode in 200..299) {
                 pcStatus = "PC:OK"
@@ -421,9 +423,12 @@ class MainActivity : AppCompatActivity(), GLSurfaceView.Renderer {
         }
     }
 
+    private var lastSavedZipFile: java.io.File? = null
+
     private fun exportCurrentSession() {
         val w = writer ?: return
-        if (w.keyframeCount == 0) {
+        val retryFile = if (w.keyframeCount == 0) lastSavedZipFile else null
+        if (w.keyframeCount == 0 && (retryFile == null || !retryFile.exists())) {
             Toast.makeText(this, "Capture at least 1 keyframe first (REC or SNAP).", Toast.LENGTH_SHORT).show()
             return
         }
@@ -432,26 +437,40 @@ class MainActivity : AppCompatActivity(), GLSurfaceView.Renderer {
         btnRec.text = "REC"
         val url = editServerUrl.text.toString().trim()
         getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit().putString(KEY_SERVER_URL, url).apply()
-        txtHint.text = "Zipping ${w.keyframeCount} KFs + ${w.phoneTraceCount} 3D free-space pts..."
+        txtHint.text = if (retryFile != null) {
+            "Retrying Wi-Fi upload of ${retryFile.name} to $url..."
+        } else {
+            "Zipping ${w.keyframeCount} KFs + ${w.phoneTraceCount} 3D free-space pts..."
+        }
 
         val planesSnapshot = session?.getAllTrackables(Plane::class.java) ?: emptyList()
         val anchorsSnapshot = trackedAnchors.toList()
 
         ioExecutor.execute {
             try {
-                val zipFile = w.finalizeZip(anchorsSnapshot, planesSnapshot)
+                val zipFile = retryFile ?: w.finalizeZip(anchorsSnapshot, planesSnapshot)
+                lastSavedZipFile = zipFile
+                runOnUiThread {
+                    val mb = zipFile.length() / (1024.0 * 1024.0)
+                    txtHint.text = String.format(Locale.US, "Uploading %.1f MB to %s...", mb, url)
+                }
                 val (uploaded, msg) = w.uploadZip(zipFile, url)
                 val sizeMb = zipFile.length() / (1024.0 * 1024.0)
                 runOnUiThread {
                     txtHint.text = String.format(Locale.US, "Saved %s (%.1f MB) • %s", zipFile.name, sizeMb, msg)
                     Toast.makeText(
                         this,
-                        if (uploaded) "Bundle uploaded to PC!" else "Saved: ${zipFile.name}",
+                        if (uploaded) "Uploaded -> Sculpting in Blender!" else "Upload failed (tap EXPORT again to retry)",
                         Toast.LENGTH_LONG
                     ).show()
-                    writer = CaptureBundleWriter(this)
-                    lastKfPose = null
-                    lastTracePose = null
+                    if (retryFile == null) {
+                        writer = CaptureBundleWriter(this)
+                        lastKfPose = null
+                        lastTracePose = null
+                    }
+                    if (uploaded) {
+                        lastSavedZipFile = null
+                    }
                 }
             } catch (e: Exception) {
                 runOnUiThread { txtHint.text = "Export failed: ${e.message}" }

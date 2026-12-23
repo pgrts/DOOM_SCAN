@@ -280,6 +280,7 @@ def make_handler(state: ReceiverState) -> type[BaseHTTPRequestHandler]:
             self.send_response(code)
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(body)))
+            self.send_header("Connection", "close")
             self.send_header("Cache-Control", "no-store")
             self.send_header("Access-Control-Allow-Origin", "*")
             self.end_headers()
@@ -399,15 +400,73 @@ def make_handler(state: ReceiverState) -> type[BaseHTTPRequestHandler]:
             if path == "/api/bundle/upload":
                 try:
                     qs = parse_qs(parsed.query)
-                    sid = (
+                    sid = _safe_id(
                         self.headers.get("X-Session-Id")
                         or (qs.get("session_id", [None])[0])
                         or f"scan_{int(time.time())}"
                     )
+                    is_async = (qs.get("async", ["0"])[0] or "0").lower() in ("1", "true", "yes")
+                    auto_blender = (qs.get("auto_blender", ["0"])[0] or "0").lower() in ("1", "true", "yes")
                     raw = self._read_body()
                     if not raw:
                         self._send_json(400, {"ok": False, "error": "Empty bundle zip body"})
                         return
+
+                    if is_async:
+                        zp = state.session_zip_path(sid)
+                        zp.write_bytes(raw)
+                        print(
+                            f"[WIFI UPLOAD] {sid} ({len(raw) / (1024 * 1024):.1f} MB) saved -> "
+                            f"starting background sculpt (auto_blender={auto_blender})...",
+                            flush=True,
+                        )
+
+                        def _bg_sculpt() -> None:
+                            try:
+                                from twin_mcp.spatial_agent import run_spatial_sculpt
+
+                                with state.lock:
+                                    r = run_spatial_sculpt(
+                                        zp,
+                                        mcp=state.mcp,
+                                        workspace_dir=state.captures_dir,
+                                        push_blender=False,
+                                        blender_host=state.blender_host,
+                                        blender_port=state.blender_port,
+                                    )
+                                bl_msg = "skipped"
+                                if auto_blender:
+                                    try:
+                                        bl = push_scene(
+                                            state.mcp.spec_path,
+                                            repo_root=REPO_ROOT,
+                                            host=state.blender_host,
+                                            port=state.blender_port,
+                                        )
+                                        bl_msg = f"OK ({bl.get('objects_created')} objs, {bl.get('total_tris')} tris)"
+                                    except Exception as bl_exc:
+                                        bl_msg = f"Blender offline ({bl_exc})"
+                                print(
+                                    f"[AUTO-SCULPT DONE] {sid}: {r['walls_count']} walls, "
+                                    f"{r['clusters_count']} clusters, {r['gold_anchors']} gold anchors | Blender: {bl_msg}",
+                                    flush=True,
+                                )
+                            except Exception as bg_exc:
+                                print(f"[AUTO-SCULPT ERROR] {sid}: {bg_exc}", flush=True)
+
+                        threading.Thread(target=_bg_sculpt, daemon=True).start()
+                        self._send_json(
+                            200,
+                            {
+                                "ok": True,
+                                "session_id": sid,
+                                "zip_path": str(zp),
+                                "size_bytes": len(raw),
+                                "status": "saved_and_sculpting",
+                            },
+                        )
+                        return
+
                     res = state.ingest_bundle_bytes(str(sid), raw)
                     print(
                         f"[BUNDLE UPLOAD] {res['session_id']} -> "

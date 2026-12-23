@@ -271,28 +271,40 @@ class CaptureBundleWriter(private val context: Context) {
         val rawBase = serverBaseUrl.trim().trimEnd('/')
         if (rawBase.isEmpty()) return false to "No PC URL configured (saved locally only)."
         val base = if (rawBase.startsWith("http://") || rawBase.startsWith("https://")) rawBase else "http://$rawBase"
-        return try {
-            val url = URL("$base/api/bundle/upload?session_id=$sessionId")
-            val conn = (url.openConnection() as HttpURLConnection).apply {
-                requestMethod = "POST"
-                doOutput = true
-                connectTimeout = 6000
-                readTimeout = 120000
-                setFixedLengthStreamingMode(zipFile.length())
-                setRequestProperty("Content-Type", "application/zip")
-                setRequestProperty("X-Session-Id", sessionId)
+        val targetUrl = "$base/api/bundle/upload?session_id=$sessionId&async=1&auto_blender=1"
+
+        var lastErr = "unknown"
+        for (attempt in 1..2) {
+            try {
+                val url = URL(targetUrl)
+                val conn = (url.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    doOutput = true
+                    useCaches = false
+                    connectTimeout = 8000
+                    readTimeout = 60000
+                    setFixedLengthStreamingMode(zipFile.length())
+                    setRequestProperty("Content-Type", "application/zip")
+                    setRequestProperty("X-Session-Id", sessionId)
+                    setRequestProperty("Connection", "close")
+                }
+                zipFile.inputStream().use { input ->
+                    conn.outputStream.use { output -> input.copyTo(output, bufferSize = 65536) }
+                }
+                val code = conn.responseCode
+                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                val body = stream?.bufferedReader()?.readText() ?: ""
+                conn.disconnect()
+                if (code in 200..299) return true to "Uploaded OK -> Sculpting in Blender!"
+                lastErr = "HTTP $code: $body"
+            } catch (e: Exception) {
+                lastErr = "${e.javaClass.simpleName}: ${e.message}"
+                if (attempt == 1) {
+                    try { Thread.sleep(300) } catch (_: InterruptedException) {}
+                }
             }
-            zipFile.inputStream().use { input ->
-                conn.outputStream.use { output -> input.copyTo(output) }
-            }
-            val code = conn.responseCode
-            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-            val body = stream?.bufferedReader()?.readText() ?: ""
-            conn.disconnect()
-            if (code in 200..299) true to "Uploaded OK ($code)" else false to "HTTP $code: $body"
-        } catch (e: Exception) {
-            false to "Upload failed (${e.javaClass.simpleName}: ${e.message})"
         }
+        return false to "Upload failed to $base ($lastErr)"
     }
 
     private fun poseToJson(pose: Pose, mat: FloatArray): JSONObject {
