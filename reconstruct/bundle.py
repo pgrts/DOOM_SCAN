@@ -267,12 +267,17 @@ def unproject_bundle_depth_points(
         kf_step = 1 if dw <= 80 else step
         img_w = float(kf.intrinsics.get("width", dw)) or float(dw)
         img_h = float(kf.intrinsics.get("height", dh)) or float(dh)
-        sx = dw / img_w
-        sy = dh / img_h
-        fx = float(kf.intrinsics.get("fx", 500.0)) * sx
-        fy = float(kf.intrinsics.get("fy", 500.0)) * sy
-        cx = float(kf.intrinsics.get("cx", img_w * 0.5)) * sx
-        cy = float(kf.intrinsics.get("cy", img_h * 0.5)) * sy
+        # ARCore depth shares the RGB optical axis but may have a different aspect ratio
+        # (Pixel: 640x480 4:3 CPU image vs 160x90 16:9 depth). It is a uniform-scale
+        # center crop, NOT an anisotropic stretch: s = max(dw/img_w, dh/img_h).
+        s = max(dw / img_w, dh / img_h)
+        crop_x = (img_w * s - dw) * 0.5
+        crop_y = (img_h * s - dh) * 0.5
+        fx = float(kf.intrinsics.get("fx", 500.0)) * s
+        fy = float(kf.intrinsics.get("fy", 500.0)) * s
+        # +0.5/-0.5 maps pixel-center conventions between resolutions
+        cx = (float(kf.intrinsics.get("cx", img_w * 0.5)) + 0.5) * s - 0.5 - crop_x
+        cy = (float(kf.intrinsics.get("cy", img_h * 0.5)) + 0.5) * s - 0.5 - crop_y
 
         cam_ar = kf.camera_position_arcore()
         rot = kf.camera_rotation_arcore()
