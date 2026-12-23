@@ -409,6 +409,96 @@ class TestReconstructAndAnchorsV2(unittest.TestCase):
             self.assertEqual(chair["archetype"], "slab_with_legs")
             self.assertGreaterEqual(chair["seat_height_m"], 0.32)
 
+    def test_visual_anchor_blank_wall_rejection_and_two_session_matching(self) -> None:
+        import zipfile
+        from PIL import Image, ImageDraw
+        from reconstruct.anchors import match_sessions_by_anchors
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base_zip = create_synthetic_chair_bundle(Path(tmp) / "base.zip", num_keyframes=8)
+            bundle = load_capture_bundle(base_zip)
+            # Repackage with real 320x240 RGB images: high-contrast sharp visual features at
+            # anchor_01 & anchor_02 (doorframe corners), and a flat smooth blank wall at anchor_03!
+            rich_zip = Path(tmp) / "rich.zip"
+            with zipfile.ZipFile(base_zip, "r") as zin, zipfile.ZipFile(rich_zip, "w") as zout:
+                for item in zin.infolist():
+                    if item.filename.startswith("frames/"):
+                        continue
+                    zout.writestr(item, zin.read(item.filename))
+
+                anc_pts = {
+                    a["anchor_id"]: (float(a["tx"]), float(a["ty"]), float(a["tz"]))
+                    for a in bundle.anchors_raw["anchors"]
+                }
+                for kf in bundle.keyframes:
+                    w, h = 320, 240
+                    im = Image.new("RGB", (w, h), (225, 222, 215))  # smooth beige drywall
+                    draw = ImageDraw.Draw(im)
+                    iw = float(kf.intrinsics["width"])
+                    ih = float(kf.intrinsics["height"])
+                    # Draw distinct high-contrast 2D patterns around anchor_01 & anchor_02 ONLY
+                    for aid, pattern in (("anchor_01", "checker"), ("anchor_02", "frame")):
+                        pr = kf.project_arcore_point(anc_pts[aid])
+                        if pr is None:
+                            continue
+                        px = int(round(pr[0] * (w / iw)))
+                        py = int(round(pr[1] * (h / ih)))
+                        if pattern == "checker":
+                            for dy in range(-28, 28, 14):
+                                for dx in range(-28, 28, 14):
+                                    col = (20, 20, 25) if ((dx // 14 + dy // 14) % 2 == 0) else (245, 245, 245)
+                                    draw.rectangle((px + dx, py + dy, px + dx + 13, py + dy + 13), fill=col)
+                        else:
+                            draw.rectangle((px - 30, py - 30, px + 30, py + 30), fill=(30, 60, 140), outline=(255, 230, 50), width=5)
+                            draw.line((px - 30, py - 30, px + 30, py + 30), fill=(255, 255, 255), width=4)
+                            draw.line((px - 30, py + 30, px + 30, py - 30), fill=(255, 255, 255), width=4)
+                    # Leave anchor_03 on the pure blank beige wall!
+                    buf = io.BytesIO()
+                    im.save(buf, format="JPEG", quality=92)
+                    zout.writestr(kf.rgb_file, buf.getvalue())
+
+            out_dir = Path(tmp) / "out_rich"
+            res = run_reconstruction(rich_zip, out_dir, voxel_size_m=0.04)
+            anc_doc = json.loads((out_dir / "anchors.json").read_text(encoding="utf-8"))
+            by_id = {a["anchor_id"]: a for a in anc_doc["anchors"]}
+
+            # Sharp landmarks -> GOLD + saved 96x96 crop + 32-dim fingerprint
+            self.assertEqual(by_id["anchor_01"]["tier"], "gold")
+            self.assertEqual(by_id["anchor_02"]["tier"], "gold")
+            self.assertTrue(by_id["anchor_01"]["metrics"]["visual_evaluated"])
+            self.assertFalse(by_id["anchor_01"]["metrics"]["is_blank_wall"])
+            self.assertTrue((out_dir / by_id["anchor_01"]["crop_file"]).exists())
+            self.assertEqual(len(by_id["anchor_01"]["visual_fingerprint"]), 32)
+
+            # Blank beige wall -> REJECTED!
+            self.assertTrue(by_id["anchor_03"]["metrics"]["is_blank_wall"])
+            self.assertEqual(by_id["anchor_03"]["tier"], "reject")
+
+            # Simulate Walk B rotated by +41 deg & shifted by (1.5, -0.7, 0.12) and match visually!
+            yaw = math.radians(41.0)
+            c, s = math.cos(-yaw), math.sin(-yaw)
+            tx, ty, tz = 1.5, -0.7, 0.12
+            live_doc = {"anchors": []}
+            for idx, a in enumerate([by_id["anchor_02"], by_id["anchor_01"]]):  # swapped order!
+                x, y, z = a["xyz_blender"]
+                lx = c * (x - tx) - s * (y - ty)
+                ly = s * (x - tx) + c * (y - ty)
+                lz = z - tz
+                live_doc["anchors"].append(
+                    {
+                        "anchor_id": f"walkB_{idx + 1}",
+                        "tier": "gold",
+                        "xyz_blender": [lx, ly, lz],
+                        "visual_fingerprint": list(a["visual_fingerprint"]),
+                    }
+                )
+            matched = match_sessions_by_anchors(anc_doc, live_doc)
+            self.assertTrue(matched["ok"])
+            self.assertEqual(matched["inlier_count"], 2)
+            self.assertTrue(matched["relocalization"]["locked_within_2cm"])
+            self.assertAlmostEqual(matched["relocalization"]["yaw_deg"], 41.0, delta=0.5)
+            self.assertAlmostEqual(matched["relocalization"]["dx"], tx, delta=0.02)
+
 
 class TestBlenderMcpAndViewerV2(unittest.TestCase):
     def test_mcp_workflow_blender_push_hot_replace_and_privacy_export(self) -> None:

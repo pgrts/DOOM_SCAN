@@ -210,10 +210,14 @@ class ReceiverState:
         if not (out_dir / "teacher_brief.json").exists() or not (out_dir / "anchors.json").exists():
             run_reconstruction(zp, out_dir, voxel_size_m=0.04)
         else:
-            # Upgrade previously cached 0-anchor runs with zero-tap auto-anchoring
+            # Upgrade previously cached 0-anchor or pre-visual-scoring runs automatically
             try:
                 prev_anc = json.loads((out_dir / "anchors.json").read_text(encoding="utf-8"))
-                if int(prev_anc.get("total_candidates", 0)) == 0:
+                anc_list = prev_anc.get("anchors") or []
+                needs_upgrade = int(prev_anc.get("total_candidates", 0)) == 0 or (
+                    bool(anc_list) and "visual_score" not in (anc_list[0].get("metrics") or {})
+                )
+                if needs_upgrade:
                     run_reconstruction(zp, out_dir, voxel_size_m=0.04)
             except Exception:
                 run_reconstruction(zp, out_dir, voxel_size_m=0.04)
@@ -221,6 +225,11 @@ class ReceiverState:
         bundle = load_capture_bundle(zp)
         brief = json.loads((out_dir / "teacher_brief.json").read_text(encoding="utf-8"))
         anchors_doc = json.loads((out_dir / "anchors.json").read_text(encoding="utf-8"))
+        for a in anchors_doc.get("anchors") or []:
+            if a.get("crop_file") and (out_dir / str(a["crop_file"])).exists():
+                a["crop_url"] = f"/api/session/{sid}/anchor-crop/{a['anchor_id']}.jpg"
+            else:
+                a["crop_url"] = None
         ply_pts = read_ply_xyz(out_dir / "reconstruction.ply") if (out_dir / "reconstruction.ply").exists() else []
         step = max(1, len(ply_pts) // max(100, max_points))
         sampled_pts = [[round(p[0], 3), round(p[1], 3), round(p[2], 3)] for p in ply_pts[::step]]
@@ -324,6 +333,17 @@ def make_handler(state: ReceiverState) -> type[BaseHTTPRequestHandler]:
                 qs = parse_qs(parsed.query)
                 min_conf = float((qs.get("min_confidence") or ["0.80"])[0])
                 self._send_json(200, state.get_live_confident_twin(min_confidence=min_conf))
+                return
+
+            # GET /api/session/<sid>/anchor-crop/<aid>.jpg
+            m_crop = re.match(r"^/api/session/([^/]+)/anchor-crop/([^/]+)\.jpg$", path)
+            if m_crop:
+                sid, aid = _safe_id(m_crop.group(1)), _safe_id(m_crop.group(2))
+                crop_p = state.session_out_dir(sid) / "anchor_crops" / f"{aid}.jpg"
+                if not crop_p.exists():
+                    self._send_json(404, {"ok": False, "error": "Anchor crop not found"})
+                    return
+                self._send_bytes(200, crop_p.read_bytes(), "image/jpeg")
                 return
 
             # GET /api/session/<sid>/aux/<kf_id>.jpg

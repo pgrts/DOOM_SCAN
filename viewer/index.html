@@ -177,7 +177,8 @@
         </div>
 
         <div class="card">
-          <h3>Spatial-Temporal Anchor Judge (`generate_anchors()`)</h3>
+          <h3>Spatial-Temporal + Visual Anchor Judge (`generate_anchors()`)</h3>
+          <div id="anchor-crops" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px;"></div>
           <div id="anchor-log" class="log">Click "Load Open-Leg Chair Demo" or upload a bundle.zip from your Pixel 8a native ARCore app.</div>
         </div>
       </div>
@@ -390,9 +391,26 @@
       document.getElementById('st-scale').textContent =
         sc.rulers_used ? `${sc.scale}x (±${(sc.scale_uncertainty * 100).toFixed(1)}%)` : 'needs ruler';
 
+      const cropsEl = document.getElementById('anchor-crops');
+      cropsEl.innerHTML = '';
+      for (const a of (data.anchors?.anchors || [])) {
+        if (!a.crop_url) continue;
+        const borderCol = a.metrics?.is_blank_wall
+          ? 'var(--red)'
+          : (a.tier === 'gold' ? 'var(--green)' : 'var(--gold)');
+        const tile = document.createElement('div');
+        tile.style.cssText = `width:84px;background:#060a0f;border:2px solid ${borderCol};border-radius:6px;overflow:hidden;text-align:center;font-size:9px;`;
+        tile.innerHTML =
+          `<img src="${a.crop_url}" alt="${a.anchor_id}" style="width:80px;height:80px;display:block;object-fit:cover;" />` +
+          `<div style="padding:2px 3px;color:${borderCol};font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${a.tier.toUpperCase()} ${a.anchor_id}</div>` +
+          `<div style="padding:0 3px 3px;color:var(--muted);">vis ${(a.metrics?.visual_score ?? 0).toFixed(2)}</div>`;
+        cropsEl.appendChild(tile);
+      }
+
       anchorLog.textContent = (data.anchors?.anchors || []).map((a) =>
         `[${a.tier.toUpperCase()} ${a.score}] ${a.anchor_id} (${a.label}) @ (${a.xyz_blender.join(', ')}) ` +
-        `vis=${a.metrics.visible_keyframes} KFs, base=${a.metrics.max_baseline_m}m, drift=${(a.metrics.temporal_rms_drift_m * 1000).toFixed(1)}mm — ${a.judge_note}`
+        `vis=${a.metrics.visible_keyframes} KFs, base=${a.metrics.max_baseline_m}m, ` +
+        `edge=${a.metrics.edge_energy ?? '-'}, corner=${a.metrics.corner_strength ?? '-'} — ${a.judge_note}`
       ).join('\n') || 'No anchors scored yet.';
 
       kfSlider.max = String(Math.max(0, (data.keyframes || []).length - 1));
