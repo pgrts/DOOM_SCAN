@@ -25,9 +25,9 @@ import unittest
 from unittest.mock import patch
 from urllib.request import Request, urlopen
 
-from blender_mcp.bridge import ping_blender, push_scene, replace_cluster
-from blender_mcp.mcp_server import DoomMcpV2Server
-from blender_mcp.twin_builder import compile_archetype_parts, export_multiplayer_twin
+from twin_mcp.bridge import ping_blender, push_scene, replace_cluster
+from twin_mcp.mcp_server import DoomMcpV2Server
+from twin_mcp.twin_builder import compile_archetype_parts, export_multiplayer_twin
 from reconstruct.anchors import generate_anchors, relocalize_session_4dof, solve_map_scale
 from reconstruct.bundle import create_synthetic_chair_bundle, load_capture_bundle, unproject_bundle_depth_points
 from reconstruct.pipeline import run_reconstruction
@@ -326,10 +326,187 @@ class TestReconstructAndAnchorsV2(unittest.TestCase):
         self.assertAlmostEqual(sol["dy"], ty, places=3)
         self.assertAlmostEqual(sol["dz"], tz, places=3)
 
+    def test_phone_3d_free_space_carving_preserves_furniture_below(self) -> None:
+        # Tabletop surface at z=0.75m, phone peers directly over it at z=1.10m.
+        # Strict 3D phone free-space carving must mark z=1.10m EMPTY without
+        # erasing the SOLID tabletop underneath at z=0.75m.
+        cam = (0.0, 0.2, 1.3)
+        table_pts = [
+            (x, y, 0.75)
+            for x in (-0.08, -0.04, 0.0, 0.04, 0.08)
+            for y in (0.92, 0.96, 1.00, 1.04, 1.08)
+        ]
+        # Also drop a noisy ghost hit right at the phone's 3D pose (0, 1.0, 1.10) to prove phone carving clears it!
+        rays = [(cam, p) for p in (table_pts * 2)] + [(cam, (0.0, 1.0, 1.10))] * 2
+        grid = build_voxel_occupancy(
+            rays,
+            voxel_size_m=0.04,
+            min_solid_hits=2,
+            phone_free_positions=[(0.0, 1.0, 1.10)],
+            phone_clear_radius_m=0.12,
+        )
+        key_phone = grid.world_to_key(0.0, 1.0, 1.10)
+        key_table = grid.world_to_key(0.0, 1.0, 0.75)
+        self.assertEqual(grid.voxels.get(key_phone), OCC_EMPTY)
+        self.assertEqual(grid.voxels.get(key_table), OCC_SOLID)
+
+    def test_zero_tap_auto_anchoring_and_spatial_sculpt(self) -> None:
+        from twin_mcp.spatial_agent import run_spatial_sculpt
+
+        with tempfile.TemporaryDirectory() as tmp:
+            bundle_p = create_synthetic_chair_bundle(Path(tmp) / "chair.zip", num_keyframes=8)
+            bundle = load_capture_bundle(bundle_p)
+            # Strip ALL manual anchors to prove zero-tap auto-anchoring still produces >=2 gold anchors
+            bundle.anchors_raw["anchors"] = []
+            for kf in bundle.keyframes:
+                kf.active_anchors = []
+            pts, _ = unproject_bundle_depth_points(bundle, stride=2)
+            auto_anc = generate_anchors(bundle, points_3d=pts)
+            self.assertGreaterEqual(auto_anc["gold_count"], 2)
+            self.assertTrue(auto_anc["downstream_relocalization_check"]["passed_2cm_gate"])
+            self.assertTrue(all(a["source"].startswith("auto_") for a in auto_anc["anchors"]))
+
+            # Run Pass-1 spatial + accidental-ruler auto-sculptor on the synthetic open-leg chair bundle
+            sculpted = run_spatial_sculpt(bundle_p, workspace_dir=Path(tmp) / "ws", push_blender=False)
+            self.assertTrue(sculpted["ok"])
+            self.assertGreaterEqual(sculpted["walls_count"], 1)
+            self.assertGreaterEqual(sculpted["clusters_count"], 1)
+            # Chair should be detected as passable slab_with_legs with open clearance underneath!
+            archetypes = [c["archetype"] for c in sculpted["scene_spec"]["clusters"]]
+            self.assertIn("slab_with_legs", archetypes)
+            self.assertGreaterEqual(sculpted["accidental_ruler_scale"]["rulers_used"], 1)
+
+    def test_spatiallm_bridge_hybrid_clearances_doors_and_rulers(self) -> None:
+        from twin_mcp.spatiallm_bridge import import_spatiallm_layout
+
+        sample_layout = "\n".join(
+            [
+                "wall_0=Wall(-1.80, 2.60, 0.0, 1.80, 2.60, 0.0, 2.45, 0.10)",
+                "door_0=Door(wall_0, -0.40, 2.60, 1.02, 0.82, 2.04)",
+                "window_0=Window(wall_0, 0.90, 2.60, 1.35, 1.10, 1.20)",
+                "bbox_0=Bbox(chair, 0.0, 1.20, 0.46, 0.0, 0.56, 0.56, 0.92)",
+                "bbox_1=Bbox(desk, -1.0, 1.80, 0.37, 0.0, 1.20, 0.60, 0.74)",
+            ]
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            bundle_p = create_synthetic_chair_bundle(Path(tmp) / "chair.zip", num_keyframes=8)
+            res = import_spatiallm_layout(
+                sample_layout,
+                workspace_dir=Path(tmp) / "ws",
+                bundle_path=bundle_p,
+                push_blender=False,
+            )
+            self.assertTrue(res["ok"])
+            self.assertEqual(res["walls_count"], 1)
+            self.assertEqual(res["doors_count"], 1)
+            self.assertEqual(res["windows_count"], 1)
+            # 2 doorframe gold anchors + 1 window gold anchor
+            self.assertGreaterEqual(res["gold_anchors"], 3)
+            # Door width + height + desk height registered as accidental rulers
+            self.assertGreaterEqual(res["accidental_ruler_scale"]["rulers_used"], 2)
+            # Chair Bbox fused with 3D ray-carved bundle voxels -> upgraded to slab_with_legs!
+            chair = next(c for c in res["scene_spec"]["clusters"] if c["label"] == "chair")
+            self.assertEqual(chair["archetype"], "slab_with_legs")
+            self.assertGreaterEqual(chair["seat_height_m"], 0.32)
+
+    def test_visual_anchor_blank_wall_rejection_and_two_session_matching(self) -> None:
+        import zipfile
+        from PIL import Image, ImageDraw
+        from reconstruct.anchors import match_sessions_by_anchors
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base_zip = create_synthetic_chair_bundle(Path(tmp) / "base.zip", num_keyframes=8)
+            bundle = load_capture_bundle(base_zip)
+            # Repackage with real 320x240 RGB images: high-contrast sharp visual features at
+            # anchor_01 & anchor_02 (doorframe corners), and a flat smooth blank wall at anchor_03!
+            rich_zip = Path(tmp) / "rich.zip"
+            with zipfile.ZipFile(base_zip, "r") as zin, zipfile.ZipFile(rich_zip, "w") as zout:
+                for item in zin.infolist():
+                    if item.filename.startswith("frames/"):
+                        continue
+                    zout.writestr(item, zin.read(item.filename))
+
+                anc_pts = {
+                    a["anchor_id"]: (float(a["tx"]), float(a["ty"]), float(a["tz"]))
+                    for a in bundle.anchors_raw["anchors"]
+                }
+                for kf in bundle.keyframes:
+                    w, h = 320, 240
+                    im = Image.new("RGB", (w, h), (225, 222, 215))  # smooth beige drywall
+                    draw = ImageDraw.Draw(im)
+                    iw = float(kf.intrinsics["width"])
+                    ih = float(kf.intrinsics["height"])
+                    # Draw distinct high-contrast 2D patterns around anchor_01 & anchor_02 ONLY
+                    for aid, pattern in (("anchor_01", "checker"), ("anchor_02", "frame")):
+                        pr = kf.project_arcore_point(anc_pts[aid])
+                        if pr is None:
+                            continue
+                        px = int(round(pr[0] * (w / iw)))
+                        py = int(round(pr[1] * (h / ih)))
+                        if pattern == "checker":
+                            for dy in range(-28, 28, 14):
+                                for dx in range(-28, 28, 14):
+                                    col = (20, 20, 25) if ((dx // 14 + dy // 14) % 2 == 0) else (245, 245, 245)
+                                    draw.rectangle((px + dx, py + dy, px + dx + 13, py + dy + 13), fill=col)
+                        else:
+                            draw.rectangle((px - 30, py - 30, px + 30, py + 30), fill=(30, 60, 140), outline=(255, 230, 50), width=5)
+                            draw.line((px - 30, py - 30, px + 30, py + 30), fill=(255, 255, 255), width=4)
+                            draw.line((px - 30, py + 30, px + 30, py - 30), fill=(255, 255, 255), width=4)
+                    # Leave anchor_03 on the pure blank beige wall!
+                    buf = io.BytesIO()
+                    im.save(buf, format="JPEG", quality=92)
+                    zout.writestr(kf.rgb_file, buf.getvalue())
+
+            out_dir = Path(tmp) / "out_rich"
+            res = run_reconstruction(rich_zip, out_dir, voxel_size_m=0.04)
+            anc_doc = json.loads((out_dir / "anchors.json").read_text(encoding="utf-8"))
+            by_id = {a["anchor_id"]: a for a in anc_doc["anchors"]}
+
+            # Sharp landmarks -> GOLD + saved 96x96 crop + 32-dim fingerprint
+            self.assertEqual(by_id["anchor_01"]["tier"], "gold")
+            self.assertEqual(by_id["anchor_02"]["tier"], "gold")
+            self.assertTrue(by_id["anchor_01"]["metrics"]["visual_evaluated"])
+            self.assertFalse(by_id["anchor_01"]["metrics"]["is_blank_wall"])
+            self.assertTrue((out_dir / by_id["anchor_01"]["crop_file"]).exists())
+            self.assertEqual(len(by_id["anchor_01"]["visual_fingerprint"]), 32)
+
+            # Blank beige wall -> REJECTED!
+            self.assertTrue(by_id["anchor_03"]["metrics"]["is_blank_wall"])
+            self.assertEqual(by_id["anchor_03"]["tier"], "reject")
+
+            # Simulate Walk B rotated by +41 deg & shifted by (1.5, -0.7, 0.12) and match visually!
+            yaw = math.radians(41.0)
+            c, s = math.cos(-yaw), math.sin(-yaw)
+            tx, ty, tz = 1.5, -0.7, 0.12
+            live_doc = {"anchors": []}
+            for idx, a in enumerate([by_id["anchor_02"], by_id["anchor_01"]]):  # swapped order!
+                x, y, z = a["xyz_blender"]
+                lx = c * (x - tx) - s * (y - ty)
+                ly = s * (x - tx) + c * (y - ty)
+                lz = z - tz
+                live_doc["anchors"].append(
+                    {
+                        "anchor_id": f"walkB_{idx + 1}",
+                        "tier": "gold",
+                        "xyz_blender": [lx, ly, lz],
+                        "visual_fingerprint": list(a["visual_fingerprint"]),
+                    }
+                )
+            matched = match_sessions_by_anchors(anc_doc, live_doc)
+            self.assertTrue(matched["ok"])
+            self.assertEqual(matched["inlier_count"], 2)
+            self.assertTrue(matched["relocalization"]["locked_within_2cm"])
+            self.assertAlmostEqual(matched["relocalization"]["yaw_deg"], 41.0, delta=0.5)
+            self.assertAlmostEqual(matched["relocalization"]["dx"], tx, delta=0.02)
+
 
 class TestBlenderMcpAndViewerV2(unittest.TestCase):
     def test_mcp_workflow_blender_push_hot_replace_and_privacy_export(self) -> None:
         mock_bl = _MockBlenderServer(append_nul=True)
+        # Simulate Blender 5.2's single-file `blender_mcp.py` addon already loaded in sys.modules
+        fake_addon = types.ModuleType("blender_mcp")
+        prev_mod = sys.modules.get("blender_mcp")
+        sys.modules["blender_mcp"] = fake_addon
         with tempfile.TemporaryDirectory() as tmp:
             bundle_p = create_synthetic_chair_bundle(Path(tmp) / "chair.zip", num_keyframes=6)
             mcp = DoomMcpV2Server(workspace_dir=Path(tmp) / "ws", blender_port=mock_bl.port)
@@ -353,6 +530,7 @@ class TestBlenderMcpAndViewerV2(unittest.TestCase):
                         "size_y": 0.56,
                         "z_max": 0.92,
                         "seat_height_m": 0.42,
+                        "confidence": 0.93,
                     },
                 )
                 self.assertTrue(cl["gremlin_passable"])
@@ -386,6 +564,10 @@ class TestBlenderMcpAndViewerV2(unittest.TestCase):
                 traj_lines = mcp.trajectory_path.read_text(encoding="utf-8").splitlines()
                 self.assertGreaterEqual(len(traj_lines), 3)
             finally:
+                if prev_mod is None:
+                    sys.modules.pop("blender_mcp", None)
+                else:
+                    sys.modules["blender_mcp"] = prev_mod
                 mock_bl.close()
 
     def test_viewer_http_bundle_upload_side_by_side_and_blender_push(self) -> None:
@@ -429,6 +611,33 @@ class TestBlenderMcpAndViewerV2(unittest.TestCase):
                     demo = json.loads(r.read().decode("utf-8"))
                 self.assertTrue(demo["ok"])
 
+                # Inject one low-confidence noisy iceblock into active spec and verify /api/twin/live filters it out
+                spec_data = state.mcp.load_spec()
+                spec_data["clusters"].append(
+                    {
+                        "cluster_id": "noisy_blob_01",
+                        "label": "noise",
+                        "archetype": "box_solid",
+                        "x": 1.0,
+                        "y": 1.0,
+                        "size_x": 0.4,
+                        "size_y": 0.4,
+                        "z_min": 0.0,
+                        "z_max": 0.5,
+                        "confidence": 0.42,
+                    }
+                )
+                state.mcp.save_spec(spec_data)
+
+                with urlopen(f"{base}/api/twin/live?min_confidence=0.80", timeout=5) as r:
+                    live = json.loads(r.read().decode("utf-8"))
+                self.assertTrue(live["ok"])
+                live_ids = {b["cluster_id"] for b in live["boxes"]}
+                self.assertIn("chair_01", live_ids)
+                self.assertIn("wall_back", live_ids)
+                self.assertNotIn("noisy_blob_01", live_ids)
+                self.assertGreaterEqual(len(live["gold_anchors"]), 2)
+
                 with urlopen(Request(f"{base}/api/blender/push", data=b"{}", method="POST"), timeout=15) as r:
                     pushed = json.loads(r.read().decode("utf-8"))
                 self.assertTrue(pushed["ok"])
@@ -441,7 +650,7 @@ class TestBlenderMcpAndViewerV2(unittest.TestCase):
     def test_mcp_stdio_entrypoint(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             proc = subprocess.Popen(
-                [sys.executable, "-m", "blender_mcp.mcp_server", "--workspace", tmp],
+                [sys.executable, "-m", "twin_mcp.mcp_server", "--workspace", tmp],
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,

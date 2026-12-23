@@ -39,13 +39,29 @@ class CaptureBundleWriter(private val context: Context) {
     private val framesDir = File(sessionDir, "frames")
     private val depthDir = File(sessionDir, "depth")
     private val posesFile = File(sessionDir, "poses.jsonl")
+    private val walkFile = File(sessionDir, "walkable_trace.jsonl")
 
     var keyframeCount: Int = 0
+        private set
+
+    var phoneTraceCount: Int = 0
         private set
 
     init {
         framesDir.mkdirs()
         depthDir.mkdirs()
+    }
+
+    /** Log a 3D phone position `(tx, ty, tz)` — wherever the phone physically goes is guaranteed 3D EMPTY space. */
+    fun logPhoneFreeSpacePoint(pose: Pose, timestampNs: Long) {
+        val line = JSONObject()
+            .put("timestamp_ns", timestampNs)
+            .put("tx", pose.tx().toDouble())
+            .put("ty", pose.ty().toDouble())
+            .put("tz", pose.tz().toDouble())
+            .toString()
+        walkFile.appendText(line + "\n")
+        phoneTraceCount += 1
     }
 
     fun captureKeyframe(
@@ -252,29 +268,43 @@ class CaptureBundleWriter(private val context: Context) {
     }
 
     fun uploadZip(zipFile: File, serverBaseUrl: String): Pair<Boolean, String> {
-        val base = serverBaseUrl.trim().trimEnd('/')
-        if (base.isEmpty()) return false to "No PC URL configured (saved locally only)."
-        return try {
-            val url = URL("$base/api/bundle/upload?session_id=$sessionId")
-            val conn = (url.openConnection() as HttpURLConnection).apply {
-                requestMethod = "POST"
-                doOutput = true
-                connectTimeout = 5000
-                readTimeout = 30000
-                setRequestProperty("Content-Type", "application/zip")
-                setRequestProperty("X-Session-Id", sessionId)
+        val rawBase = serverBaseUrl.trim().trimEnd('/')
+        if (rawBase.isEmpty()) return false to "No PC URL configured (saved locally only)."
+        val base = if (rawBase.startsWith("http://") || rawBase.startsWith("https://")) rawBase else "http://$rawBase"
+        val targetUrl = "$base/api/bundle/upload?session_id=$sessionId&async=1&auto_blender=1"
+
+        var lastErr = "unknown"
+        for (attempt in 1..2) {
+            try {
+                val url = URL(targetUrl)
+                val conn = (url.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    doOutput = true
+                    useCaches = false
+                    connectTimeout = 8000
+                    readTimeout = 60000
+                    setFixedLengthStreamingMode(zipFile.length())
+                    setRequestProperty("Content-Type", "application/zip")
+                    setRequestProperty("X-Session-Id", sessionId)
+                    setRequestProperty("Connection", "close")
+                }
+                zipFile.inputStream().use { input ->
+                    conn.outputStream.use { output -> input.copyTo(output, bufferSize = 65536) }
+                }
+                val code = conn.responseCode
+                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                val body = stream?.bufferedReader()?.readText() ?: ""
+                conn.disconnect()
+                if (code in 200..299) return true to "Uploaded OK -> Sculpting in Blender!"
+                lastErr = "HTTP $code: $body"
+            } catch (e: Exception) {
+                lastErr = "${e.javaClass.simpleName}: ${e.message}"
+                if (attempt == 1) {
+                    try { Thread.sleep(300) } catch (_: InterruptedException) {}
+                }
             }
-            zipFile.inputStream().use { input ->
-                conn.outputStream.use { output -> input.copyTo(output) }
-            }
-            val code = conn.responseCode
-            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-            val body = stream?.bufferedReader()?.readText() ?: ""
-            conn.disconnect()
-            if (code in 200..299) true to "Uploaded OK ($code)" else false to "HTTP $code: $body"
-        } catch (e: Exception) {
-            false to "Upload skipped (${e.message})"
         }
+        return false to "Upload failed to $base ($lastErr)"
     }
 
     private fun poseToJson(pose: Pose, mat: FloatArray): JSONObject {

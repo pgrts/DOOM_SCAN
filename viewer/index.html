@@ -140,9 +140,11 @@
       <div class="brand">DOOM_SCAN v2 // SIDE-BY-SIDE CAPTURE &amp; ANCHOR INSPECTOR</div>
       <div class="row">
         <select id="sel-session" aria-label="Capture Session"></select>
-        <button class="btn btn-gold" id="btn-demo" type="button">Load Open-Leg Chair Demo</button>
-        <button class="btn" id="btn-lock-pov" type="button">Lock 3D View to Keyframe POV: OFF</button>
-        <button class="btn btn-green" id="btn-push-blender" type="button">Push Twin to Blender (:9876)</button>
+        <button class="btn" id="btn-sculpt" type="button" style="border-color:#c084fc;color:#d8b4fe;background:rgba(192,132,252,0.14);">Fresh Sculpt &rarr; Blender</button>
+        <button class="btn btn-green" id="btn-push-blender" type="button">Push Twin (:9876)</button>
+        <button class="btn" id="btn-clear-twin" type="button" style="border-color:var(--red);color:var(--red);background:rgba(255,93,115,0.10);">Clear</button>
+        <button class="btn" id="btn-lock-pov" type="button">POV Lock: OFF</button>
+        <button class="btn btn-gold" id="btn-demo" type="button">Chair Demo</button>
       </div>
     </div>
 
@@ -176,7 +178,8 @@
         </div>
 
         <div class="card">
-          <h3>Spatial-Temporal Anchor Judge (`generate_anchors()`)</h3>
+          <h3>Spatial-Temporal + Visual Anchor Judge (`generate_anchors()`)</h3>
+          <div id="anchor-crops" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px;"></div>
           <div id="anchor-log" class="log">Click "Load Open-Leg Chair Demo" or upload a bundle.zip from your Pixel 8a native ARCore app.</div>
         </div>
       </div>
@@ -389,9 +392,26 @@
       document.getElementById('st-scale').textContent =
         sc.rulers_used ? `${sc.scale}x (±${(sc.scale_uncertainty * 100).toFixed(1)}%)` : 'needs ruler';
 
+      const cropsEl = document.getElementById('anchor-crops');
+      cropsEl.innerHTML = '';
+      for (const a of (data.anchors?.anchors || [])) {
+        if (!a.crop_url) continue;
+        const borderCol = a.metrics?.is_blank_wall
+          ? 'var(--red)'
+          : (a.tier === 'gold' ? 'var(--green)' : 'var(--gold)');
+        const tile = document.createElement('div');
+        tile.style.cssText = `width:84px;background:#060a0f;border:2px solid ${borderCol};border-radius:6px;overflow:hidden;text-align:center;font-size:9px;`;
+        tile.innerHTML =
+          `<img src="${a.crop_url}" alt="${a.anchor_id}" style="width:80px;height:80px;display:block;object-fit:cover;" />` +
+          `<div style="padding:2px 3px;color:${borderCol};font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${a.tier.toUpperCase()} ${a.anchor_id}</div>` +
+          `<div style="padding:0 3px 3px;color:var(--muted);">vis ${(a.metrics?.visual_score ?? 0).toFixed(2)}</div>`;
+        cropsEl.appendChild(tile);
+      }
+
       anchorLog.textContent = (data.anchors?.anchors || []).map((a) =>
         `[${a.tier.toUpperCase()} ${a.score}] ${a.anchor_id} (${a.label}) @ (${a.xyz_blender.join(', ')}) ` +
-        `vis=${a.metrics.visible_keyframes} KFs, base=${a.metrics.max_baseline_m}m, drift=${(a.metrics.temporal_rms_drift_m * 1000).toFixed(1)}mm — ${a.judge_note}`
+        `vis=${a.metrics.visible_keyframes} KFs, base=${a.metrics.max_baseline_m}m, ` +
+        `edge=${a.metrics.edge_energy ?? '-'}, corner=${a.metrics.corner_strength ?? '-'} — ${a.judge_note}`
       ).join('\n') || 'No anchors scored yet.';
 
       kfSlider.max = String(Math.max(0, (data.keyframes || []).length - 1));
@@ -435,6 +455,49 @@
       const data = await res.json();
       await refreshSessions(data.session_id);
       statusBar.textContent = `Loaded ${data.session_id} • Open under-chair crawlspace verified in 3D voxels!`;
+    });
+
+    document.getElementById('btn-sculpt').addEventListener('click', async () => {
+      const sid = selSession.value;
+      if (!sid) {
+        statusBar.textContent = 'Select a scan session first.';
+        return;
+      }
+      statusBar.textContent = `Fresh sculpt of ${sid} (auto-yaw Manhattan walls + 3D clearances + rulers) -> Blender 5.2...`;
+      try {
+        const res = await fetch(`/api/session/${encodeURIComponent(sid)}/sculpt`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ push_blender: true }),
+        });
+        const data = await res.json();
+        if (!data.ok) {
+          statusBar.textContent = `Fresh sculpt error: ${data.error}`;
+          return;
+        }
+        await loadSession(sid);
+        const sc = data.accidental_ruler_scale || {};
+        const bl = data.blender?.ok
+          ? `Blender OK (${data.blender.objects_created} objs, ${data.blender.total_tris} tris)`
+          : 'Blender offline (saved locally)';
+        statusBar.textContent =
+          `Fresh Twin: ${data.walls_count} walls (yaw ${data.wall_yaw_deg ?? 0}°), ${data.clusters_count} clusters, ` +
+          `${data.gold_anchors} gold anchors, scale ${sc.scale ?? 1.0}x | ${bl}`;
+      } catch (e) {
+        statusBar.textContent = `Fresh sculpt error: ${e.message}`;
+      }
+    });
+
+    document.getElementById('btn-clear-twin').addEventListener('click', async () => {
+      statusBar.textContent = 'Clearing DOOM_TWIN in Blender & active scene...';
+      try {
+        const res = await fetch('/api/blender/clear', { method: 'POST' });
+        const data = await res.json();
+        if (selSession.value) await loadSession(selSession.value);
+        statusBar.textContent = data.ok ? 'Cleared DOOM_TWIN cleanly.' : `Clear note: ${data.error}`;
+      } catch (e) {
+        statusBar.textContent = `Clear error: ${e.message}`;
+      }
     });
 
     document.getElementById('btn-push-blender').addEventListener('click', async () => {

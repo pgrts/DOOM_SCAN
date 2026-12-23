@@ -99,6 +99,16 @@ def ping_blender(host: str = "127.0.0.1", port: int = 9876) -> dict[str, Any]:
     return _extract_marked(send_command("execute_code", {"code": code}, host=host, port=port, timeout=10.0))
 
 
+def _load_twin_builder_snippet(root: Path) -> str:
+    tb_path = (root / "twin_mcp" / "twin_builder.py").resolve()
+    return (
+        "import importlib.util, json, sys\n"
+        f"_spec = importlib.util.spec_from_file_location('_doom_scan_twin_builder', {str(tb_path)!r})\n"
+        "tb = importlib.util.module_from_spec(_spec)\n"
+        "_spec.loader.exec_module(tb)\n"
+    )
+
+
 def push_scene(
     scene_spec_path: str | Path,
     *,
@@ -114,20 +124,16 @@ def push_scene(
     spec_abs = Path(scene_spec_path).resolve()
     glb_str = str(Path(export_glb_path).resolve()) if export_glb_path else None
     blend_str = str(Path(save_blend_path).resolve()) if save_blend_path else None
-    code = f"""
-import importlib, json, sys
-if {str(root)!r} not in sys.path:
-    sys.path.insert(0, {str(root)!r})
-import blender_mcp.twin_builder as tb
-importlib.reload(tb)
-res = tb.build_scene_in_blender(
+    code = (
+        _load_twin_builder_snippet(root)
+        + f"""res = tb.build_scene_in_blender(
     scene_spec_path={str(spec_abs)!r},
     collection_name={collection_name!r},
     export_glb_path={glb_str!r},
     save_blend_path={blend_str!r},
 )
-print({RESULT_MARKER!r} + json.dumps(res))
-""".strip()
+print({RESULT_MARKER!r} + json.dumps(res))"""
+    )
     return _extract_marked(send_command("execute_code", {"code": code}, host=host, port=port, timeout=timeout))
 
 
@@ -141,18 +147,14 @@ def replace_cluster(
     timeout: float = 20.0,
 ) -> dict[str, Any]:
     root = Path(repo_root or Path(__file__).resolve().parent.parent).resolve()
-    code = f"""
-import importlib, json, sys
-if {str(root)!r} not in sys.path:
-    sys.path.insert(0, {str(root)!r})
-import blender_mcp.twin_builder as tb
-importlib.reload(tb)
-res = tb.replace_single_cluster_in_blender(
+    code = (
+        _load_twin_builder_snippet(root)
+        + f"""res = tb.replace_single_cluster_in_blender(
     cluster_spec={dict(cluster_spec)!r},
     collection_name={collection_name!r},
 )
-print({RESULT_MARKER!r} + json.dumps(res))
-""".strip()
+print({RESULT_MARKER!r} + json.dumps(res))"""
+    )
     return _extract_marked(send_command("execute_code", {"code": code}, host=host, port=port, timeout=timeout))
 
 
@@ -164,15 +166,11 @@ def clear_collection(
     port: int = 9876,
 ) -> dict[str, Any]:
     root = Path(repo_root or Path(__file__).resolve().parent.parent).resolve()
-    code = f"""
-import importlib, json, sys
-if {str(root)!r} not in sys.path:
-    sys.path.insert(0, {str(root)!r})
-import blender_mcp.twin_builder as tb
-importlib.reload(tb)
-removed = tb.clear_twin_collection({collection_name!r})
-print({RESULT_MARKER!r} + json.dumps({{"cleared": True, "collection": {collection_name!r}, "removed_objects": removed}}))
-""".strip()
+    code = (
+        _load_twin_builder_snippet(root)
+        + f"""removed = tb.clear_twin_collection({collection_name!r})
+print({RESULT_MARKER!r} + json.dumps({{"cleared": True, "collection": {collection_name!r}, "removed_objects": removed}}))"""
+    )
     return _extract_marked(send_command("execute_code", {"code": code}, host=host, port=port, timeout=15.0))
 
 
@@ -185,7 +183,7 @@ def run_headless(
     repo_root: str | Path | None = None,
 ) -> dict[str, Any]:
     root = Path(repo_root or Path(__file__).resolve().parent.parent).resolve()
-    script = root / "blender_mcp" / "twin_builder.py"
+    script = root / "twin_mcp" / "twin_builder.py"
     cmd = [blender_exe, "--background", "--python", str(script), "--", "--spec", str(Path(scene_spec_path).resolve())]
     if export_glb_path:
         cmd.extend(["--export-glb", str(Path(export_glb_path).resolve())])

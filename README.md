@@ -10,24 +10,25 @@ Lean, real-data-first pipeline for building **90%-confident, game-ready apartmen
 
 ```text
 DOOM_SCAN/
-├── android_capture/               # 1. Our own tiny native Android Kotlin + ARCore recorder app
+├── android_capture/               # 1. Our own tiny native 1-Camera Android Kotlin + ARCore recorder app
 │   └── app/src/main/java/com/doomscan/capture/
-│       ├── MainActivity.kt        #    Auto-keyframe (>=0.20m or >=15°), DROP ANCHOR, SNAP, EXPORT
-│       ├── CaptureBundleWriter.kt #    Full-res RGB JPEG + intrinsics K + 6DoF + 16-bit raw depth + anchor tracks -> bundle.zip
+│       ├── MainActivity.kt        #    Barebones 1-cam rear ARCore + silent auto wall anchors + live high-confidence Blender AR wireframe
+│       ├── CaptureBundleWriter.kt #    Rear RGB JPEG + K + 6DoF + 16-bit depth + anchor tracks + 3D phone free-space trace -> bundle.zip
+│       ├── TwinOverlayRenderer.kt #    GLES 2.0 wireframe overlay polling /api/twin/live (>=0.80 confidence only; zero noisy iceblocks)
 │       └── CameraBackgroundRenderer.kt
 ├── reconstruct/                   # 2. Pure-stdlib 3D reconstruction, ray-carved voxels & anchoring
 │   ├── bundle.py                  #    Capture bundle I/O, 16-bit depth unprojection, PLY I/O, open-leg chair demo generator
-│   ├── voxels.py                  #    True 3D ray-carved SOLID | EMPTY | UNKNOWN occupancy & 11-12cm gremlin clearance detector
+│   ├── voxels.py                  #    True 3D ray-carved SOLID | EMPTY | UNKNOWN occupancy + strict 3D phone free-space carving + 11-12cm crawlspaces
 │   ├── anchors.py                 #    Spatial-temporal generate_anchors(), accidental-ruler MAP scale, 4-DoF Kabsch relocalization
 │   └── pipeline.py                #    Runs local ARCore depth OR fuses Colab MapAnything PLY -> teacher_brief.json + twin_package.zip
 ├── colab/
 │   └── reconstruct_mapanything.ipynb  # Real Google Colab GPU notebook: MapAnything (Apache 2.0) + voxels + generate_anchors() + keyframe contact sheet
-├── blender_mcp/                   # 3. Lean Blender 5.2 LTS / 4.x "Hands" (10 crisp atomic MCP tools)
-│   ├── bridge.py                  #    :9876 TCP socket bridge (push_scene, replace_cluster, clear_collection)
+├── twin_mcp/                      # 3. Lean Blender 5.2 LTS / 4.x "Hands" (renamed from blender_mcp to never collide with Blender's blender_mcp.py addon)
+│   ├── bridge.py                  #    :9876 TCP socket bridge (push_scene, replace_cluster, clear_collection via direct path load)
 │   ├── twin_builder.py            #    4 compound-collider archetypes (wall_plane, box_solid, slab_with_legs, under_clearance_cut) + privacy-safe multiplayer JSON
 │   └── mcp_server.py              #    Stdio JSON-RPC 2.0 MCP server + automatic teacher_trajectories.jsonl logging
 └── viewer/                        # 4. Thin PC Bundle Receiver & Side-by-Side Keyframe <-> 3D Twin Inspector
-    ├── server.py                  #    Receives bundle.zip uploads from Pixel 8a app & serves side-by-side inspector
+    ├── server.py                  #    Receives bundle.zip uploads from Pixel 8a, serves /api/twin/live for phone AR overlay & pushes to Blender :9876
     └── index.html                 #    Left: captured RGB keyframes + projected gold anchors | Right: 3D point cloud + colliders + POV lock
 ```
 
@@ -51,14 +52,15 @@ python -m viewer.server
 
 Open `http://localhost:8000` and click **Load Open-Leg Chair Demo** to inspect the side-by-side keyframe ↔ 3D point cloud + gold anchors + open `0.42m` under-chair crawlspace immediately (and push it to Blender 5.2 `:9876`).
 
+> **Note:** `python -m twin_mcp.mcp_server` is a stdio JSON-RPC server meant to be launched by an MCP client (Claude/Cursor/etc.), not run interactively in a shell. Run `python -m viewer.server` in your terminal.
+
 ### 2. Build & Install Our Own Native ARCore Capture App on Pixel 8a
 
 1. Open `DOOM_SCAN/android_capture` in **Android Studio** (or build via Gradle on your PC with internet access: `.\gradlew assembleDebug`).
 2. Connect your Pixel 8a via USB (USB Debugging enabled) and click **Run** (or `adb install app/build/outputs/apk/debug/app-debug.apk`).
 3. Inside the app:
-   - Enter your PC's LAN URL shown by `viewer.server` (e.g. `http://192.168.1.100:8000`).
-   - Tap **ANCHOR** on 2–3 static spots (e.g. left & right corners of a doorframe, plus an outlet/wall corner).
-   - Tap **REC**, walk slowly for 15–20 seconds (dip low near chair/recliner undersides or tap **SNAP**), then tap **EXPORT**.
+   - Enter your PC's LAN URL shown by `viewer.server` (e.g. `http://192.168.1.100:8000`). The app polls `/api/twin/live?min_confidence=0.80` to render **only high-confidence sculpted Blender MCP wireframes + gold anchors** in live AR.
+   - Tap **REC** and walk slowly for 15–20 seconds — the app **silently auto-drops wall anchors** in the background (you can still tap **ANCHOR** manually on a doorframe if you want) and logs every 3D phone position to `walkable_trace.jsonl` as strict 3D empty space. Tap **EXPORT** when done.
    - Your `scan_*.zip` bundle automatically uploads to `captures/` on your PC (and saves a copy on the phone for direct upload to Google Colab).
 
 ### 3. Run Real GPU Reconstruction on Google Colab (`colab/reconstruct_mapanything.ipynb`)
@@ -66,7 +68,7 @@ Open `http://localhost:8000` and click **Load Open-Leg Chair Demo** to inspect t
 1. Open `colab/reconstruct_mapanything.ipynb` in Google Colab (select a T4 / L4 / A100 GPU runtime).
 2. Upload your Pixel 8a `scan_*.zip` bundle.
 3. Run all cells to generate `mapanything_dense.ply`, 3 cm ray-carved 3D voxels, `anchors.json`, `teacher_brief.json`, and `keyframe_grid.jpg` packed into **`twin_package.zip`**.
-4. Drop `teacher_brief.json` + `keyframe_grid.jpg` into your Teacher LLM (Neon / Claude) connected to `python -m blender_mcp.mcp_server` to sculpt your clean Blender 5.2 digital twin and log gold distillation trajectories to `teacher_trajectories.jsonl`.
+4. Drop `teacher_brief.json` + `keyframe_grid.jpg` into your Teacher LLM (Neon / Claude) connected to `python -m twin_mcp.mcp_server` to sculpt your clean Blender 5.2 digital twin and log gold distillation trajectories to `teacher_trajectories.jsonl`.
 
 ---
 

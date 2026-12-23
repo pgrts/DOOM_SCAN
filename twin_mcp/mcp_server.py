@@ -16,13 +16,13 @@ import sys
 import time
 from typing import Any
 
-from blender_mcp.bridge import (
+from twin_mcp.bridge import (
     BlenderBridgeError,
     ping_blender,
     push_scene,
     replace_cluster,
 )
-from blender_mcp.twin_builder import (
+from twin_mcp.twin_builder import (
     ARCHETYPES,
     compile_archetype_parts,
     export_multiplayer_twin,
@@ -113,6 +113,7 @@ TOOLS: list[dict[str, Any]] = [
                 "size_y": {"type": "number"},
                 "z_max": {"type": "number", "default": 2.45},
                 "yaw_rad": {"type": "number", "default": 0.0},
+                "confidence": {"type": "number", "default": 0.92},
             },
             "required": ["cluster_id", "x", "y", "size_x", "size_y"],
             "additionalProperties": False,
@@ -137,6 +138,7 @@ TOOLS: list[dict[str, Any]] = [
                 "seat_height_m": {"type": "number"},
                 "clearance_z_m": {"type": "number", "default": 0.14},
                 "leg_radius_m": {"type": "number", "default": 0.025},
+                "confidence": {"type": "number", "default": 0.90},
                 "push_to_blender": {"type": "boolean", "default": False},
             },
             "required": ["cluster_id", "archetype", "x", "y", "size_x", "size_y"],
@@ -156,6 +158,35 @@ TOOLS: list[dict[str, Any]] = [
                 "push_to_blender": {"type": "boolean", "default": False},
             },
             "required": ["cluster_id"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "auto_sculpt_bundle",
+        "description": "Run Pass-1 geometric + accidental-ruler auto-sculpting (Manhattan walls, 3D ray-carved furniture clearances, MAP scale) and optional Pass-2 local Qwen2.5-VL refinement on a capture bundle.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "bundle_path": {"type": "string"},
+                "dense_ply_path": {"type": "string"},
+                "ollama_model": {"type": "string"},
+                "push_blender": {"type": "boolean", "default": False},
+            },
+            "required": ["bundle_path"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "import_spatiallm_layout",
+        "description": "Import Manycore SpatialLM-Qwen-0.5B / SpatialLM1.1 layout output (Wall/Door/Window/Bbox), extract doorframe gold anchors & accidental rulers, upgrade furniture boxes with 3D ray-carved under-clearances, and optionally push to Blender 5.2.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "layout_text_or_path": {"type": "string"},
+                "bundle_path": {"type": "string"},
+                "push_blender": {"type": "boolean", "default": False},
+            },
+            "required": ["layout_text_or_path"],
             "additionalProperties": False,
         },
     },
@@ -302,6 +333,7 @@ class DoomMcpV2Server:
                 "z_min": 0.0,
                 "z_max": float(args.get("z_max", 2.45)),
                 "yaw_rad": float(args.get("yaw_rad", 0.0)),
+                "confidence": max(0.0, min(1.0, float(args.get("confidence", 0.92)))),
             }
             walls = [w for w in (spec.get("walls") or []) if w.get("cluster_id") != cid]
             walls.append(wall_entry)
@@ -328,6 +360,7 @@ class DoomMcpV2Server:
                 "yaw_rad": float(args.get("yaw_rad", 0.0)),
                 "clearance_z_m": float(args.get("clearance_z_m", 0.14)),
                 "leg_radius_m": float(args.get("leg_radius_m", 0.025)),
+                "confidence": max(0.0, min(1.0, float(args.get("confidence", 0.90)))),
             }
             if args.get("seat_height_m") is not None:
                 entry["seat_height_m"] = float(args["seat_height_m"])
@@ -365,6 +398,33 @@ class DoomMcpV2Server:
                 )
             self._log_trajectory(name, args, out)
             return out
+
+        if name == "auto_sculpt_bundle":
+            from twin_mcp.spatial_agent import run_spatial_sculpt
+
+            return run_spatial_sculpt(
+                args["bundle_path"],
+                mcp=self,
+                workspace_dir=self.workspace_dir,
+                dense_ply_path=args.get("dense_ply_path"),
+                ollama_model=args.get("ollama_model"),
+                push_blender=bool(args.get("push_blender", False)),
+                blender_host=self.blender_host,
+                blender_port=self.blender_port,
+            )
+
+        if name == "import_spatiallm_layout":
+            from twin_mcp.spatiallm_bridge import import_spatiallm_layout
+
+            return import_spatiallm_layout(
+                args["layout_text_or_path"],
+                mcp=self,
+                workspace_dir=self.workspace_dir,
+                bundle_path=args.get("bundle_path"),
+                push_blender=bool(args.get("push_blender", False)),
+                blender_host=self.blender_host,
+                blender_port=self.blender_port,
+            )
 
         if name == "build_in_blender":
             if not self.spec_path.exists():
@@ -421,20 +481,31 @@ class DoomMcpV2Server:
         return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32601, "message": f"Method not found: {method}"}}
 
     def serve_stdio(self) -> None:
-        for line in sys.stdin:
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                msg = json.loads(line)
-            except json.JSONDecodeError as exc:
-                sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": str(exc)}}) + "\n")
-                sys.stdout.flush()
-                continue
-            reply = self.handle_request(msg)
-            if reply is not None:
-                sys.stdout.write(json.dumps(reply) + "\n")
-                sys.stdout.flush()
+        if sys.stdin.isatty():
+            sys.stderr.write(
+                "DOOM_SCAN v2 MCP server (stdio JSON-RPC 2.0) ready.\n"
+                "  - Normally launched automatically by your MCP client (Claude / Cursor / Antigravity).\n"
+                "  - To run the PC receiver & Side-by-Side Viewer instead, run: python -m viewer.server\n"
+                "  - Press Ctrl+C to exit.\n"
+            )
+            sys.stderr.flush()
+        try:
+            for line in sys.stdin:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    msg = json.loads(line)
+                except json.JSONDecodeError as exc:
+                    sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": str(exc)}}) + "\n")
+                    sys.stdout.flush()
+                    continue
+                reply = self.handle_request(msg)
+                if reply is not None:
+                    sys.stdout.write(json.dumps(reply) + "\n")
+                    sys.stdout.flush()
+        except KeyboardInterrupt:
+            pass
 
 
 def main(argv: list[str] | None = None) -> None:

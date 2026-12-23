@@ -50,9 +50,10 @@ def run_reconstruction(
         rays,
         voxel_size_m=voxel_size_m,
         extra_solid_points=extra_dense_pts if extra_dense_pts else None,
+        phone_free_positions=bundle.walkable_points_blender(),
     )
     clearance_report = grid.analyze_gremlin_clearances(gremlin_height_m=gremlin_height_m)
-    anchors_report = generate_anchors(bundle, points_3d=all_points)
+    anchors_report = generate_anchors(bundle, points_3d=all_points, crops_dir=out_dir / "anchor_crops")
 
     # Save JSON artifacts
     (out_dir / "voxels.json").write_text(json.dumps(clearance_report, indent=2), encoding="utf-8")

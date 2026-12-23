@@ -24,9 +24,9 @@ import time
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
-from blender_mcp.bridge import BlenderBridgeError, push_scene
-from blender_mcp.mcp_server import DoomMcpV2Server
-from blender_mcp.twin_builder import compile_archetype_parts, export_multiplayer_twin
+from twin_mcp.bridge import BlenderBridgeError, push_scene
+from twin_mcp.mcp_server import DoomMcpV2Server
+from twin_mcp.twin_builder import compile_archetype_parts, export_multiplayer_twin
 from reconstruct.bundle import create_synthetic_chair_bundle, load_capture_bundle, read_ply_xyz
 from reconstruct.pipeline import run_reconstruction
 
@@ -81,7 +81,12 @@ class ReceiverState:
 
     def list_sessions(self) -> list[dict[str, Any]]:
         items: list[dict[str, Any]] = []
-        for zp in sorted(self.captures_dir.glob("*.zip"), key=lambda p: p.stat().st_mtime, reverse=True):
+        zips = sorted(
+            self.captures_dir.glob("*.zip"),
+            key=lambda p: (not p.stem.startswith("demo_"), p.stem),
+            reverse=True,
+        )
+        for zp in zips:
             sid = zp.stem
             out_dir = self.session_out_dir(sid)
             brief_p = out_dir / "teacher_brief.json"
@@ -133,6 +138,7 @@ class ReceiverState:
                         "z_min": 0.0,
                         "z_max": 2.40,
                         "yaw_rad": 0.0,
+                        "confidence": 0.95,
                     }
                 ],
                 "clusters": [
@@ -149,6 +155,7 @@ class ReceiverState:
                         "seat_height_m": 0.42,
                         "leg_radius_m": 0.025,
                         "yaw_rad": 0.0,
+                        "confidence": 0.92,
                     }
                 ],
                 "anchors": res["teacher_brief"]["anchors"]["top_anchors"],
@@ -157,18 +164,77 @@ class ReceiverState:
             self.mcp.save_spec(spec)
         return {"ok": True, "session_id": sid, "teacher_brief": res["teacher_brief"], "scene_spec": spec}
 
+    def get_live_confident_twin(self, min_confidence: float = 0.80) -> dict[str, Any]:
+        """Return ONLY high-confidence sculpted Blender MCP boxes + gold anchors for the phone AR overlay."""
+        spec = self.mcp.load_spec()
+        boxes: list[dict[str, Any]] = []
+        for w in spec.get("walls") or []:
+            conf = float(w.get("confidence", 0.90))
+            if conf < min_confidence:
+                continue
+            cw = compile_archetype_parts({**w, "archetype": "wall_plane"})
+            for p in cw["parts"]:
+                boxes.append({**p, "kind": "wall", "cluster_id": cw["cluster_id"], "confidence": conf})
+        for cl in spec.get("clusters") or []:
+            conf = float(cl.get("confidence", 0.90))
+            if conf < min_confidence:
+                continue
+            cc = compile_archetype_parts(cl)
+            for p in cc["parts"]:
+                boxes.append(
+                    {
+                        **p,
+                        "kind": "passable" if cc["gremlin_passable"] else "solid",
+                        "cluster_id": cc["cluster_id"],
+                        "confidence": conf,
+                    }
+                )
+        gold_anchors = [
+            {
+                "anchor_id": a.get("anchor_id"),
+                "label": a.get("label"),
+                "xyz": a.get("xyz_blender") or a.get("xyz") or [0.0, 0.0, 0.0],
+            }
+            for a in (spec.get("anchors") or [])
+            if a.get("tier") == "gold"
+        ]
+        return {
+            "ok": True,
+            "session_id": spec.get("session_id", "active"),
+            "min_confidence": min_confidence,
+            "boxes": boxes,
+            "gold_anchors": gold_anchors,
+        }
+
     def get_session_payload(self, session_id: str, max_points: int = 12000) -> dict[str, Any]:
         sid = _safe_id(session_id)
         zp = self.session_zip_path(sid)
         out_dir = self.session_out_dir(sid)
         if not zp.exists():
             raise FileNotFoundError(f"Unknown session: {sid}")
-        if not (out_dir / "teacher_brief.json").exists():
+        if not (out_dir / "teacher_brief.json").exists() or not (out_dir / "anchors.json").exists():
             run_reconstruction(zp, out_dir, voxel_size_m=0.04)
+        else:
+            # Upgrade previously cached 0-anchor or pre-visual-scoring runs automatically
+            try:
+                prev_anc = json.loads((out_dir / "anchors.json").read_text(encoding="utf-8"))
+                anc_list = prev_anc.get("anchors") or []
+                needs_upgrade = int(prev_anc.get("total_candidates", 0)) == 0 or (
+                    bool(anc_list) and "visual_score" not in (anc_list[0].get("metrics") or {})
+                )
+                if needs_upgrade:
+                    run_reconstruction(zp, out_dir, voxel_size_m=0.04)
+            except Exception:
+                run_reconstruction(zp, out_dir, voxel_size_m=0.04)
 
         bundle = load_capture_bundle(zp)
         brief = json.loads((out_dir / "teacher_brief.json").read_text(encoding="utf-8"))
         anchors_doc = json.loads((out_dir / "anchors.json").read_text(encoding="utf-8"))
+        for a in anchors_doc.get("anchors") or []:
+            if a.get("crop_file") and (out_dir / str(a["crop_file"])).exists():
+                a["crop_url"] = f"/api/session/{sid}/anchor-crop/{a['anchor_id']}.jpg"
+            else:
+                a["crop_url"] = None
         ply_pts = read_ply_xyz(out_dir / "reconstruction.ply") if (out_dir / "reconstruction.ply").exists() else []
         step = max(1, len(ply_pts) // max(100, max_points))
         sampled_pts = [[round(p[0], 3), round(p[1], 3), round(p[2], 3)] for p in ply_pts[::step]]
@@ -180,6 +246,7 @@ class ReceiverState:
                 {
                     "kf_id": kf.kf_id,
                     "rgb_url": f"/api/session/{sid}/frame/{kf.kf_id}.jpg",
+                    "aux_rgb_url": f"/api/session/{sid}/aux/{kf.kf_id}.jpg" if kf.aux_rgb_file else None,
                     "depth_mode": kf.depth_mode,
                     "intrinsics": kf.intrinsics,
                     "camera_xyz_blender": [round(cx, 3), round(cy, 3), round(cz, 3)],
@@ -191,6 +258,7 @@ class ReceiverState:
         spec = self.mcp.load_spec()
         compiled_walls = [compile_archetype_parts({**w, "archetype": "wall_plane"}) for w in (spec.get("walls") or [])]
         compiled_clusters = [compile_archetype_parts(c) for c in (spec.get("clusters") or [])]
+        phone_trace = [[round(p[0], 3), round(p[1], 3), round(p[2], 3)] for p in bundle.walkable_points_blender()]
 
         return {
             "ok": True,
@@ -200,6 +268,7 @@ class ReceiverState:
             "points": sampled_pts,
             "total_points": len(ply_pts),
             "keyframes": kfs_meta,
+            "phone_trace": phone_trace,
             "scene_spec": spec,
             "compiled_walls": compiled_walls,
             "compiled_clusters": compiled_clusters,
@@ -216,6 +285,7 @@ def make_handler(state: ReceiverState) -> type[BaseHTTPRequestHandler]:
             self.send_response(code)
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(body)))
+            self.send_header("Connection", "close")
             self.send_header("Cache-Control", "no-store")
             self.send_header("Access-Control-Allow-Origin", "*")
             self.end_headers()
@@ -265,6 +335,39 @@ def make_handler(state: ReceiverState) -> type[BaseHTTPRequestHandler]:
                 self._send_json(200, export_multiplayer_twin(state.mcp.load_spec()))
                 return
 
+            if path == "/api/twin/live":
+                qs = parse_qs(parsed.query)
+                min_conf = float((qs.get("min_confidence") or ["0.80"])[0])
+                self._send_json(200, state.get_live_confident_twin(min_confidence=min_conf))
+                return
+
+            # GET /api/session/<sid>/anchor-crop/<aid>.jpg
+            m_crop = re.match(r"^/api/session/([^/]+)/anchor-crop/([^/]+)\.jpg$", path)
+            if m_crop:
+                sid, aid = _safe_id(m_crop.group(1)), _safe_id(m_crop.group(2))
+                crop_p = state.session_out_dir(sid) / "anchor_crops" / f"{aid}.jpg"
+                if not crop_p.exists():
+                    self._send_json(404, {"ok": False, "error": "Anchor crop not found"})
+                    return
+                self._send_bytes(200, crop_p.read_bytes(), "image/jpeg")
+                return
+
+            # GET /api/session/<sid>/aux/<kf_id>.jpg
+            m_aux = re.match(r"^/api/session/([^/]+)/aux/([^/]+)\.jpg$", path)
+            if m_aux:
+                sid, kf_id = _safe_id(m_aux.group(1)), _safe_id(m_aux.group(2))
+                zp = state.session_zip_path(sid)
+                if not zp.exists():
+                    self._send_json(404, {"ok": False, "error": "Session not found"})
+                    return
+                bundle = load_capture_bundle(zp)
+                raw = bundle.read_member_bytes(f"frames_aux/{kf_id}_aux.jpg")
+                if not raw:
+                    self._send_json(404, {"ok": False, "error": "Aux camera frame not found"})
+                    return
+                self._send_bytes(200, raw, "image/jpeg")
+                return
+
             # GET /api/session/<sid>/frame/<kf_id>.jpg
             m_frame = re.match(r"^/api/session/([^/]+)/frame/([^/]+)\.jpg$", path)
             if m_frame:
@@ -302,15 +405,74 @@ def make_handler(state: ReceiverState) -> type[BaseHTTPRequestHandler]:
             if path == "/api/bundle/upload":
                 try:
                     qs = parse_qs(parsed.query)
-                    sid = (
+                    sid = _safe_id(
                         self.headers.get("X-Session-Id")
                         or (qs.get("session_id", [None])[0])
                         or f"scan_{int(time.time())}"
                     )
+                    is_async = (qs.get("async", ["0"])[0] or "0").lower() in ("1", "true", "yes")
+                    auto_blender = (qs.get("auto_blender", ["0"])[0] or "0").lower() in ("1", "true", "yes")
                     raw = self._read_body()
                     if not raw:
                         self._send_json(400, {"ok": False, "error": "Empty bundle zip body"})
                         return
+
+                    if is_async:
+                        zp = state.session_zip_path(sid)
+                        zp.write_bytes(raw)
+                        print(
+                            f"[WIFI UPLOAD] {sid} ({len(raw) / (1024 * 1024):.1f} MB) saved -> "
+                            f"starting background sculpt (auto_blender={auto_blender})...",
+                            flush=True,
+                        )
+
+                        def _bg_sculpt() -> None:
+                            try:
+                                from twin_mcp.spatial_agent import run_spatial_sculpt
+
+                                with state.lock:
+                                    r = run_spatial_sculpt(
+                                        zp,
+                                        mcp=state.mcp,
+                                        workspace_dir=state.captures_dir / "active",
+                                        output_dir=state.session_out_dir(sid),
+                                        push_blender=False,
+                                        blender_host=state.blender_host,
+                                        blender_port=state.blender_port,
+                                    )
+                                bl_msg = "skipped"
+                                if auto_blender:
+                                    try:
+                                        bl = push_scene(
+                                            state.mcp.spec_path,
+                                            repo_root=REPO_ROOT,
+                                            host=state.blender_host,
+                                            port=state.blender_port,
+                                        )
+                                        bl_msg = f"OK ({bl.get('objects_created')} objs, {bl.get('total_tris')} tris)"
+                                    except Exception as bl_exc:
+                                        bl_msg = f"Blender offline ({bl_exc})"
+                                print(
+                                    f"[AUTO-SCULPT DONE] {sid}: {r['walls_count']} walls, "
+                                    f"{r['clusters_count']} clusters, {r['gold_anchors']} gold anchors | Blender: {bl_msg}",
+                                    flush=True,
+                                )
+                            except Exception as bg_exc:
+                                print(f"[AUTO-SCULPT ERROR] {sid}: {bg_exc}", flush=True)
+
+                        threading.Thread(target=_bg_sculpt, daemon=True).start()
+                        self._send_json(
+                            200,
+                            {
+                                "ok": True,
+                                "session_id": sid,
+                                "zip_path": str(zp),
+                                "size_bytes": len(raw),
+                                "status": "saved_and_sculpting",
+                            },
+                        )
+                        return
+
                     res = state.ingest_bundle_bytes(str(sid), raw)
                     print(
                         f"[BUNDLE UPLOAD] {res['session_id']} -> "
@@ -326,6 +488,87 @@ def make_handler(state: ReceiverState) -> type[BaseHTTPRequestHandler]:
             if path == "/api/demo":
                 try:
                     res = state.create_demo_session()
+                    self._send_json(200, res)
+                except Exception as exc:
+                    self._send_json(500, {"ok": False, "error": str(exc)})
+                return
+
+            m_sculpt = re.match(r"^/api/session/([^/]+)/sculpt$", path)
+            if m_sculpt:
+                try:
+                    from twin_mcp.spatial_agent import run_spatial_sculpt
+
+                    sid = _safe_id(m_sculpt.group(1))
+                    zp = state.session_zip_path(sid)
+                    if not zp.exists():
+                        self._send_json(404, {"ok": False, "error": f"Session not found: {sid}"})
+                        return
+                    raw_body = self._read_body(max_bytes=1024 * 1024)
+                    opts = json.loads(raw_body.decode("utf-8")) if raw_body else {}
+                    with state.lock:
+                        res = run_spatial_sculpt(
+                            zp,
+                            mcp=state.mcp,
+                            workspace_dir=state.captures_dir / "active",
+                            output_dir=state.session_out_dir(sid),
+                            ollama_model=opts.get("ollama_model") or None,
+                            push_blender=bool(opts.get("push_blender", False)),
+                            blender_host=state.blender_host,
+                            blender_port=state.blender_port,
+                        )
+                    self._send_json(200, res)
+                except Exception as exc:
+                    self._send_json(500, {"ok": False, "error": str(exc)})
+                return
+
+            if path == "/api/blender/clear":
+                try:
+                    from twin_mcp.bridge import clear_collection
+
+                    removed = clear_collection(
+                        "DOOM_TWIN",
+                        repo_root=REPO_ROOT,
+                        host=state.blender_host,
+                        port=state.blender_port,
+                    )
+                    state.mcp.save_spec(
+                        {
+                            "schema_version": "doom_scene_spec_v2",
+                            "session_id": "cleared",
+                            "floor_bounds": {"min_x": -1.5, "max_x": 1.5, "min_y": -0.5, "max_y": 2.5},
+                            "walls": [],
+                            "clusters": [],
+                            "anchors": [],
+                            "rulers": [],
+                        }
+                    )
+                    self._send_json(200, {"ok": True, "removed": removed})
+                except Exception as exc:
+                    self._send_json(502, {"ok": False, "error": str(exc)})
+                return
+
+            if path == "/api/spatiallm/import":
+                try:
+                    from twin_mcp.spatiallm_bridge import import_spatiallm_layout
+
+                    raw_body = self._read_body(max_bytes=5 * 1024 * 1024)
+                    opts = json.loads(raw_body.decode("utf-8")) if raw_body else {}
+                    layout_src = opts.get("layout_text") or opts.get("layout_path")
+                    if not layout_src:
+                        self._send_json(400, {"ok": False, "error": "Missing layout_text or layout_path"})
+                        return
+                    sid = opts.get("session_id")
+                    bp = state.session_zip_path(_safe_id(sid)) if sid else None
+                    with state.lock:
+                        res = import_spatiallm_layout(
+                            layout_src,
+                            mcp=state.mcp,
+                            workspace_dir=state.captures_dir,
+                            bundle_path=bp if (bp and bp.exists()) else None,
+                            push_blender=bool(opts.get("push_blender", False)),
+                            blender_host=state.blender_host,
+                            blender_port=state.blender_port,
+                        )
                     self._send_json(200, res)
                 except Exception as exc:
                     self._send_json(500, {"ok": False, "error": str(exc)})
@@ -376,7 +619,8 @@ def main(argv: list[str] | None = None) -> None:
     print("  DOOM_SCAN v2 — PC BUNDLE RECEIVER & SIDE-BY-SIDE INSPECTOR")
     print("=" * 66)
     print(f"  Side-by-Side Viewer  : http://localhost:{a.port}")
-    print(f"  Android App PC URL   : {lan_url}")
+    print(f"  Android App PC URL   : {lan_url}  (Wi-Fi; allow TCP {a.port} in Windows Firewall)")
+    print(f"  USB Cable Shortcut   : adb reverse tcp:{a.port} tcp:{a.port}  -> use http://127.0.0.1:{a.port}")
     print(f"  Captures Directory   : {state.captures_dir}")
     print(f"  Blender MCP Target   : {a.blender_host}:{a.blender_port}")
     print("=" * 66)
