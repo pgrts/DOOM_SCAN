@@ -532,6 +532,13 @@ def main(argv: list[str] | None = None) -> int:
 
     if not layout_path:
         raise SystemExit("Provide --layout <spatiallm_layout.txt> (or --ply + --spatiallm-dir).")
+    if not Path(layout_path).is_file():
+        raise SystemExit(
+            f"SpatialLM layout file not found: {layout_path}\n"
+            "  - To sculpt directly from your Pixel 8a zip (no SpatialLM file needed), run:\n"
+            f"      python -m twin_mcp.spatial_agent --bundle {a.bundle or 'captures/scan.zip'} --push-blender\n"
+            "  - Or run colab/reconstruct_mapanything.ipynb first to generate spatiallm_layout.txt."
+        )
 
     res = import_spatiallm_layout(
         layout_path,
