@@ -46,10 +46,43 @@ def _percentile(vals: list[float], q: float) -> float:
     return s[idx]
 
 
+def _estimate_dominant_wall_yaw(upper_pts: list[tuple[float, float, float]], bin_m: float = 0.08) -> float:
+    """Estimate dominant Manhattan wall angle in [-pi/4, pi/4) maximizing axis-aligned histogram sharpness.
+
+    When the user starts scanning facing a diagonal angle (not perpendicular to a wall),
+    rotating walls & furniture boxes into this dominant wall frame prevents diagonal skew.
+    """
+    if len(upper_pts) < 24:
+        return 0.0
+    step = max(1, len(upper_pts) // 800)
+    sample = [(p[0], p[1]) for p in upper_pts[::step]]
+    best_deg = 0
+    best_energy = -1.0
+    for deg in range(-45, 45, 2):
+        rad = math.radians(deg)
+        c, s = math.cos(-rad), math.sin(-rad)
+        hx: dict[int, int] = {}
+        hy: dict[int, int] = {}
+        for x, y in sample:
+            rx = c * x - s * y
+            ry = s * x + c * y
+            bx = int(math.floor(rx / bin_m))
+            by = int(math.floor(ry / bin_m))
+            hx[bx] = hx.get(bx, 0) + 1
+            hy[by] = hy.get(by, 0) + 1
+        # Sum of squared bin counts peaks sharply when walls align to X and Y axes
+        energy = sum(v * v for v in hx.values()) + sum(v * v for v in hy.values())
+        if energy > best_energy:
+            best_energy = energy
+            best_deg = deg
+    # Snap tiny (< 4 deg) angles cleanly to 0 so already-aligned scans stay exact
+    return 0.0 if abs(best_deg) <= 4 else math.radians(best_deg)
+
+
 def _fit_manhattan_walls(
     grid: VoxelOccupancyGrid,
-) -> tuple[list[dict[str, Any]], dict[str, float]]:
-    """Detect axis-aligned perimeter wall planes from upper-band (`z in [0.95, 2.35]m`) SOLID voxels."""
+) -> tuple[list[dict[str, Any]], dict[str, float], float]:
+    """Detect Manhattan-aligned perimeter wall planes in the room's dominant wall yaw frame."""
     s = grid.voxel_size_m
     upper_pts: list[tuple[float, float, float]] = []
     all_xy: list[tuple[float, float]] = []
@@ -64,7 +97,7 @@ def _fit_manhattan_walls(
             upper_pts.append((wx, wy, wz))
 
     if not all_xy:
-        return [], {"min_x": -1.5, "max_x": 1.5, "min_y": -0.5, "max_y": 2.5}
+        return [], {"min_x": -1.5, "max_x": 1.5, "min_y": -0.5, "max_y": 2.5}, 0.0
 
     xs_all = [p[0] for p in all_xy]
     ys_all = [p[1] for p in all_xy]
@@ -76,10 +109,15 @@ def _fit_manhattan_walls(
     }
 
     if len(upper_pts) < 16:
-        return [], bounds
+        return [], bounds, 0.0
 
-    ux = [p[0] for p in upper_pts]
-    uy = [p[1] for p in upper_pts]
+    wall_yaw = _estimate_dominant_wall_yaw(upper_pts)
+    c_in, s_in = math.cos(-wall_yaw), math.sin(-wall_yaw)
+    c_out, s_out = math.cos(wall_yaw), math.sin(wall_yaw)
+
+    rot_upper = [(c_in * x - s_in * y, s_in * x + c_in * y, z) for x, y, z in upper_pts]
+    ux = [p[0] for p in rot_upper]
+    uy = [p[1] for p in rot_upper]
     x_lo, x_hi = _percentile(ux, 0.05), _percentile(ux, 0.95)
     y_lo, y_hi = _percentile(uy, 0.05), _percentile(uy, 0.95)
 
@@ -87,10 +125,10 @@ def _fit_manhattan_walls(
     walls: list[dict[str, Any]] = []
 
     candidates = [
-        ("wall_north", "y", y_hi, [p for p in upper_pts if abs(p[1] - y_hi) <= band]),
-        ("wall_south", "y", y_lo, [p for p in upper_pts if abs(p[1] - y_lo) <= band]),
-        ("wall_east", "x", x_hi, [p for p in upper_pts if abs(p[0] - x_hi) <= band]),
-        ("wall_west", "x", x_lo, [p for p in upper_pts if abs(p[0] - x_lo) <= band]),
+        ("wall_north", "y", y_hi, [p for p in rot_upper if abs(p[1] - y_hi) <= band]),
+        ("wall_south", "y", y_lo, [p for p in rot_upper if abs(p[1] - y_lo) <= band]),
+        ("wall_east", "x", x_hi, [p for p in rot_upper if abs(p[0] - x_hi) <= band]),
+        ("wall_west", "x", x_lo, [p for p in rot_upper if abs(p[0] - x_lo) <= band]),
     ]
 
     for wid, axis, coord, pts in candidates:
@@ -106,7 +144,7 @@ def _fit_manhattan_walls(
             length = hi_s - lo_s
             if length < 0.70:
                 continue
-            cx, cy = (lo_s + hi_s) * 0.5, coord
+            rcx, rcy = (lo_s + hi_s) * 0.5, coord
             sx, sy = length + 0.12, 0.10
         else:
             spans = [p[1] for p in pts]
@@ -114,10 +152,13 @@ def _fit_manhattan_walls(
             length = hi_s - lo_s
             if length < 0.70:
                 continue
-            cx, cy = coord, (lo_s + hi_s) * 0.5
+            rcx, rcy = coord, (lo_s + hi_s) * 0.5
             sx, sy = 0.10, length + 0.12
 
-        # Confidence scales with dense vertical support
+        # Rotate wall center back into world coordinates
+        cx = c_out * rcx - s_out * rcy
+        cy = s_out * rcx + c_out * rcy
+
         density = len(pts) / max(1.0, length * z_span * 40.0)
         conf = round(min(0.96, 0.80 + 0.16 * min(1.0, density)), 3)
         z_top = round(min(2.55, max(2.20, _percentile(zs, 0.98) + 0.15)), 3)
@@ -132,19 +173,24 @@ def _fit_manhattan_walls(
                 "size_y": round(sy, 3),
                 "z_min": 0.0,
                 "z_max": z_top,
-                "yaw_rad": 0.0,
+                "yaw_rad": round(wall_yaw, 5),
                 "confidence": conf,
             }
         )
 
-    return walls, bounds
+    return walls, bounds, wall_yaw
 
 
 def _near_wall(wx: float, wy: float, walls: list[dict[str, Any]], margin: float = 0.16) -> bool:
     for w in walls:
+        yaw = float(w.get("yaw_rad", 0.0))
+        c, s = math.cos(-yaw), math.sin(-yaw)
+        dx, dy = wx - w["x"], wy - w["y"]
+        lx = c * dx - s * dy
+        ly = s * dx + c * dy
         hx = w["size_x"] * 0.5 + margin
         hy = w["size_y"] * 0.5 + margin
-        if abs(wx - w["x"]) <= hx and abs(wy - w["y"]) <= hy:
+        if abs(lx) <= hx and abs(ly) <= hy:
             return True
     return False
 
@@ -153,6 +199,7 @@ def _segment_furniture_clusters(
     grid: VoxelOccupancyGrid,
     walls: list[dict[str, Any]],
     *,
+    wall_yaw: float = 0.0,
     max_clusters: int = 8,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Segment interior 3D furniture clusters & detect under-furniture crawlspaces + accidental rulers."""
@@ -196,21 +243,30 @@ def _segment_furniture_clusters(
     clusters: list[dict[str, Any]] = []
     ruler_candidates: list[dict[str, Any]] = []
     low_k_max = max(1, int(math.ceil(0.14 / s)))
+    c_in, s_in = math.cos(-wall_yaw), math.sin(-wall_yaw)
+    c_out, s_out = math.cos(wall_yaw), math.sin(wall_yaw)
 
     for idx, comp in enumerate(components[:max_clusters], start=1):
-        xs = [(c[0] + 0.5) * s for c in comp]
-        ys = [(c[1] + 0.5) * s for c in comp]
+        # Compute oriented bounding box aligned to the room's dominant wall yaw!
+        rxs: list[float] = []
+        rys: list[float] = []
+        for col_x, col_y in comp:
+            wx, wy = (col_x + 0.5) * s, (col_y + 0.5) * s
+            rxs.append(c_in * wx - s_in * wy)
+            rys.append(s_in * wx + c_in * wy)
         all_zs = [((iz + 0.5) * s) for c in comp for iz in col_zs[c]]
-        min_x, max_x = min(xs) - s * 0.5, max(xs) + s * 0.5
-        min_y, max_y = min(ys) - s * 0.5, max(ys) + s * 0.5
-        sx = max(0.18, max_x - min_x)
-        sy = max(0.18, max_y - min_y)
+        min_rx, max_rx = min(rxs) - s * 0.5, max(rxs) + s * 0.5
+        min_ry, max_ry = min(rys) - s * 0.5, max(rys) + s * 0.5
+        sx = max(0.18, max_rx - min_rx)
+        sy = max(0.18, max_ry - min_ry)
         area = sx * sy
         if area < 0.05 or area > 9.0:
             continue
 
-        cx = (min_x + max_x) * 0.5
-        cy = (min_y + max_y) * 0.5
+        rcx = (min_rx + max_rx) * 0.5
+        rcy = (min_ry + max_ry) * 0.5
+        cx = c_out * rcx - s_out * rcy
+        cy = s_out * rcx + c_out * rcy
         z_top = round(min(1.85, _percentile(all_zs, 0.96)), 3)
 
         # Inspect ray-carved 3D voxels underneath this cluster (`iz in [0, low_k_max)`)
@@ -230,7 +286,7 @@ def _segment_furniture_clusters(
 
         # Infer archetype & semantic accidental-ruler hint from dimensions + measured clearance
         archetype = "box_solid"
-        label = f"furniture_{idx:02d}"
+        label = "furniture"
         seat_height_m: float | None = None
         clearance_z_m = 0.0
 
@@ -245,7 +301,6 @@ def _segment_furniture_clusters(
                 clearance_z_m = round(max(0.12, measured_clearance), 3)
                 label = "recliner_or_sofa"
         else:
-            # Classify solid-base or occluded-base pieces by ergonomic height priors
             if 0.68 <= z_top <= 0.80 and area >= 0.30:
                 label = "desk_candidate"
             elif 0.86 <= z_top <= 0.97 and max(sx, sy) >= 0.80:
@@ -282,7 +337,6 @@ def _segment_furniture_clusters(
                     }
                 )
 
-        # Confidence scales with solid voxel count + ray-carved clarity
         vox_cnt = sum(len(col_zs[c]) for c in comp)
         conf = round(min(0.94, 0.76 + 0.12 * min(1.0, vox_cnt / 80.0) + (0.06 if under_empty_ratio >= 0.25 else 0.0)), 3)
 
@@ -296,7 +350,7 @@ def _segment_furniture_clusters(
             "size_y": round(sy, 3),
             "z_min": 0.0,
             "z_max": z_top,
-            "yaw_rad": 0.0,
+            "yaw_rad": round(wall_yaw, 5),
             "clearance_z_m": clearance_z_m if clearance_z_m > 0 else 0.14,
             "leg_radius_m": 0.025,
             "confidence": conf,
@@ -380,7 +434,8 @@ def run_spatial_sculpt(
     bundle_path: str | Path,
     *,
     mcp: DoomMcpV2Server | None = None,
-    workspace_dir: str | Path = "captures",
+    workspace_dir: str | Path = "captures/active",
+    output_dir: str | Path | None = None,
     dense_ply_path: str | Path | None = None,
     voxel_size_m: float = 0.04,
     ollama_model: str | None = None,
@@ -395,7 +450,7 @@ def run_spatial_sculpt(
     ws.mkdir(parents=True, exist_ok=True)
     server = mcp or DoomMcpV2Server(workspace_dir=ws, blender_host=blender_host, blender_port=blender_port)
 
-    out_dir = ws / f"out_{bp.stem}"
+    out_dir = Path(output_dir).resolve() if output_dir else (bp.parent / f"{bp.stem}_out")
     rec = run_reconstruction(bp, out_dir, dense_ply_path=dense_ply_path, voxel_size_m=voxel_size_m)
     bundle = load_capture_bundle(bp)
     arcore_pts, rays = unproject_bundle_depth_points(bundle, stride=2)
@@ -407,8 +462,8 @@ def run_spatial_sculpt(
         phone_free_positions=bundle.walkable_points_blender(),
     )
 
-    walls, floor_bounds = _fit_manhattan_walls(grid)
-    clusters, auto_rulers = _segment_furniture_clusters(grid, walls)
+    walls, floor_bounds, wall_yaw = _fit_manhattan_walls(grid)
+    clusters, auto_rulers = _segment_furniture_clusters(grid, walls, wall_yaw=wall_yaw)
 
     # Reset active spec cleanly for this session while keeping anchors & computed bounds
     spec = {
@@ -464,7 +519,6 @@ def run_spatial_sculpt(
     # Pass 2: Optional Qwen2.5-VL / Qwen-Spatial via local Ollama
     qwen_report: dict[str, Any] = {"used": False, "model": ollama_model, "applied_calls": 0, "errors": []}
     if ollama_model:
-        # Grab up to 3 well-spaced RGB keyframes from the bundle
         kfs = bundle.keyframes
         indices = sorted({0, len(kfs) // 2, max(0, len(kfs) - 1)}) if kfs else []
         jpegs: list[bytes] = []
@@ -505,6 +559,7 @@ def run_spatial_sculpt(
     return {
         "ok": True,
         "session_id": bundle.session_id,
+        "wall_yaw_deg": round(math.degrees(wall_yaw), 1),
         "walls_count": len(final_spec.get("walls") or []),
         "clusters_count": len(final_spec.get("clusters") or []),
         "gold_anchors": rec["teacher_brief"]["anchors"]["gold_count"],
@@ -519,7 +574,7 @@ def run_spatial_sculpt(
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description="DOOM_SCAN v2 Spatial + Accidental-Ruler & Qwen-VL Sculptor")
     p.add_argument("--bundle", required=True, help="Path to Pixel 8a scan_*.zip capture bundle")
-    p.add_argument("--workspace", default="captures", help="Workspace dir for scene_spec.json & trajectories")
+    p.add_argument("--workspace", default="captures/active", help="Workspace dir for scene_spec.json & trajectories")
     p.add_argument("--dense-ply", default=None, help="Optional Colab MapAnything dense .ply")
     p.add_argument("--voxel-size", type=float, default=0.04)
     p.add_argument("--ollama-model", default=None, help="Optional local Ollama VLM (e.g. qwen2.5vl:3b or qwen2.5vl:7b)")

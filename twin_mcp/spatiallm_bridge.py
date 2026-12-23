@@ -517,7 +517,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--spatiallm-dir", default=None, help="Path to local cloned manycore-research/SpatialLM repo")
     p.add_argument("--model-path", default="manycore-research/SpatialLM-Qwen-0.5B")
     p.add_argument("--bundle", default=None, help="Optional Pixel 8a scan_*.zip for 3D ray-carved under-clearances")
-    p.add_argument("--workspace", default="captures")
+    p.add_argument("--workspace", default="captures/active")
     p.add_argument("--push-blender", action="store_true")
     p.add_argument("--blender-host", default="127.0.0.1")
     p.add_argument("--blender-port", type=int, default=9876)

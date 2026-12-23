@@ -81,7 +81,12 @@ class ReceiverState:
 
     def list_sessions(self) -> list[dict[str, Any]]:
         items: list[dict[str, Any]] = []
-        for zp in sorted(self.captures_dir.glob("*.zip"), key=lambda p: p.stat().st_mtime, reverse=True):
+        zips = sorted(
+            self.captures_dir.glob("*.zip"),
+            key=lambda p: (not p.stem.startswith("demo_"), p.stem),
+            reverse=True,
+        )
+        for zp in zips:
             sid = zp.stem
             out_dir = self.session_out_dir(sid)
             brief_p = out_dir / "teacher_brief.json"
@@ -429,7 +434,8 @@ def make_handler(state: ReceiverState) -> type[BaseHTTPRequestHandler]:
                                     r = run_spatial_sculpt(
                                         zp,
                                         mcp=state.mcp,
-                                        workspace_dir=state.captures_dir,
+                                        workspace_dir=state.captures_dir / "active",
+                                        output_dir=state.session_out_dir(sid),
                                         push_blender=False,
                                         blender_host=state.blender_host,
                                         blender_port=state.blender_port,
@@ -503,7 +509,8 @@ def make_handler(state: ReceiverState) -> type[BaseHTTPRequestHandler]:
                         res = run_spatial_sculpt(
                             zp,
                             mcp=state.mcp,
-                            workspace_dir=state.captures_dir,
+                            workspace_dir=state.captures_dir / "active",
+                            output_dir=state.session_out_dir(sid),
                             ollama_model=opts.get("ollama_model") or None,
                             push_blender=bool(opts.get("push_blender", False)),
                             blender_host=state.blender_host,
@@ -512,6 +519,32 @@ def make_handler(state: ReceiverState) -> type[BaseHTTPRequestHandler]:
                     self._send_json(200, res)
                 except Exception as exc:
                     self._send_json(500, {"ok": False, "error": str(exc)})
+                return
+
+            if path == "/api/blender/clear":
+                try:
+                    from twin_mcp.bridge import clear_collection
+
+                    removed = clear_collection(
+                        "DOOM_TWIN",
+                        repo_root=REPO_ROOT,
+                        host=state.blender_host,
+                        port=state.blender_port,
+                    )
+                    state.mcp.save_spec(
+                        {
+                            "schema_version": "doom_scene_spec_v2",
+                            "session_id": "cleared",
+                            "floor_bounds": {"min_x": -1.5, "max_x": 1.5, "min_y": -0.5, "max_y": 2.5},
+                            "walls": [],
+                            "clusters": [],
+                            "anchors": [],
+                            "rulers": [],
+                        }
+                    )
+                    self._send_json(200, {"ok": True, "removed": removed})
+                except Exception as exc:
+                    self._send_json(502, {"ok": False, "error": str(exc)})
                 return
 
             if path == "/api/spatiallm/import":
