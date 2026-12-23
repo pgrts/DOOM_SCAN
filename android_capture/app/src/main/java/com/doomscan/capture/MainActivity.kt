@@ -100,6 +100,8 @@ class MainActivity : AppCompatActivity(), GLSurfaceView.Renderer {
     private var estFloorYArCore = -1.25f
     private var dualCamStatus = "2-CAM: off"
     @Volatile
+    private var pcStatus = "PC:..."
+    @Volatile
     private var serverUrlStr = "http://192.168.1.100:8000"
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -332,8 +334,8 @@ class MainActivity : AppCompatActivity(), GLSurfaceView.Renderer {
                 txtStatus.text = "$stateStr • $kfs KFs • $pts 3D-Free • $anch ANCH"
                 txtPose.text = String.format(
                     Locale.US,
-                    "6DoF:(%.2f,%.2f,%.2f) | Twin:%d | %s",
-                    pose.tx(), pose.ty(), pose.tz(), overlayN, dualCamStatus
+                    "%s | 6DoF:(%.2f,%.2f,%.2f) | Twin:%d | %s",
+                    pcStatus, pose.tx(), pose.ty(), pose.tz(), overlayN, dualCamStatus
                 )
             }
         }
@@ -365,8 +367,12 @@ class MainActivity : AppCompatActivity(), GLSurfaceView.Renderer {
     }
 
     private fun pollConfidentTwinOverlay() {
-        val base = serverUrlStr
-        if (base.isEmpty()) return
+        val rawBase = serverUrlStr.trim().trimEnd('/')
+        if (rawBase.isEmpty()) {
+            pcStatus = "PC:NO_URL"
+            return
+        }
+        val base = if (rawBase.startsWith("http://") || rawBase.startsWith("https://")) rawBase else "http://$rawBase"
         try {
             val conn = (URL("$base/api/twin/live?min_confidence=0.80").openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
@@ -374,6 +380,7 @@ class MainActivity : AppCompatActivity(), GLSurfaceView.Renderer {
                 readTimeout = 2000
             }
             if (conn.responseCode in 200..299) {
+                pcStatus = "PC:OK"
                 val json = JSONObject(conn.inputStream.bufferedReader().readText())
                 val out = mutableListOf<OverlayBox>()
                 val boxes = json.optJSONArray("boxes")
@@ -407,10 +414,12 @@ class MainActivity : AppCompatActivity(), GLSurfaceView.Renderer {
                     }
                 }
                 twinOverlay.updateBoxes(out)
+            } else {
+                pcStatus = "PC:HTTP${conn.responseCode}"
             }
             conn.disconnect()
         } catch (_: Exception) {
-            // Silent when PC server isn't reachable yet
+            pcStatus = "PC:OFFLINE"
         }
     }
 

@@ -278,15 +278,17 @@ class CaptureBundleWriter(private val context: Context) {
     }
 
     fun uploadZip(zipFile: File, serverBaseUrl: String): Pair<Boolean, String> {
-        val base = serverBaseUrl.trim().trimEnd('/')
-        if (base.isEmpty()) return false to "No PC URL configured (saved locally only)."
+        val rawBase = serverBaseUrl.trim().trimEnd('/')
+        if (rawBase.isEmpty()) return false to "No PC URL configured (saved locally only)."
+        val base = if (rawBase.startsWith("http://") || rawBase.startsWith("https://")) rawBase else "http://$rawBase"
         return try {
             val url = URL("$base/api/bundle/upload?session_id=$sessionId")
             val conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 doOutput = true
-                connectTimeout = 5000
-                readTimeout = 30000
+                connectTimeout = 6000
+                readTimeout = 120000
+                setFixedLengthStreamingMode(zipFile.length())
                 setRequestProperty("Content-Type", "application/zip")
                 setRequestProperty("X-Session-Id", sessionId)
             }
@@ -299,7 +301,7 @@ class CaptureBundleWriter(private val context: Context) {
             conn.disconnect()
             if (code in 200..299) true to "Uploaded OK ($code)" else false to "HTTP $code: $body"
         } catch (e: Exception) {
-            false to "Upload skipped (${e.message})"
+            false to "Upload failed (${e.javaClass.simpleName}: ${e.message})"
         }
     }
 
